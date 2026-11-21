@@ -368,6 +368,9 @@ export default function ProductManagement() {
           product={beingEdited}
           onClose={closeEditor}
           onSaved={load}
+          onOpenVersions={() =>
+            setEditor({ mode: "versions", productId: activeEditor.productId })
+          }
         />
       )}
     </div>

@@ -12,7 +12,14 @@ import {
 import { fieldErrors } from "@/lib/admin/schema-helpers";
 import { authorizeAdminApi } from "@/lib/auth";
 
-function catalogError(error: unknown) {
+function catalogError(error: unknown, context: string) {
+  // Vercel keeps console output as runtime logs. Without this a refused save
+  // leaves nothing behind: the 4xx goes back to the browser and that is all.
+  console.error(`[admin/products] ${context} failed`, {
+    status: error instanceof AdminCatalogError ? error.status : 500,
+    message: error instanceof Error ? error.message : String(error),
+    errors: error instanceof AdminCatalogError ? error.errors : undefined,
+  });
   if (error instanceof AdminCatalogError) {
     return NextResponse.json(
       { message: error.message, ...(error.errors && { errors: error.errors }) },
@@ -44,10 +51,12 @@ export async function PATCH(
     await request.json().catch(() => null),
   );
   if (!input.success) {
+    const errors = fieldErrors(input.error);
+    console.error("[admin/products] PATCH rejected by validation", { productId: productId.data, errors });
     return NextResponse.json(
       {
         message: "Check the highlighted details and try again.",
-        errors: fieldErrors(input.error),
+        errors,
       },
       { status: 400 },
     );
@@ -64,7 +73,7 @@ export async function PATCH(
     revalidatePath("/");
     return NextResponse.json({ product });
   } catch (error) {
-    return catalogError(error);
+    return catalogError(error, `PATCH ${productId.data}`);
   }
 }
 
@@ -92,6 +101,6 @@ export async function DELETE(
     revalidatePath("/");
     return new NextResponse(null, { status: 204 });
   } catch (error) {
-    return catalogError(error);
+    return catalogError(error, `DELETE ${productId.data}`);
   }
 }

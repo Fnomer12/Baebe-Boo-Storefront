@@ -282,6 +282,25 @@ export function planProductPatch(
 }
 
 /**
+ * Whether repricing a simple product ends its offer.
+ *
+ * `product_variants` has CHECK (compare_at_price >= price). The details form
+ * has no was-price box, so the seller cannot see the number that blocks a price
+ * rise, and the write used to fail with a message about "the default product
+ * option". A new price above the old was-price means the offer is over, so the
+ * was-price is cleared with it. A price at or below the was-price leaves it be.
+ */
+export function repriceEndsOffer(
+  newPrice: number | undefined,
+  wasPrice: number | string | null | undefined,
+): boolean {
+  if (newPrice === undefined) return false;
+  if (wasPrice === null || wasPrice === undefined || wasPrice === "") return false;
+  const was = Number(wasPrice);
+  return Number.isFinite(was) && newPrice > was;
+}
+
+/**
  * The variants a create request implies.
  *
  * A simple product still has exactly one row to sell, and nothing in the upload

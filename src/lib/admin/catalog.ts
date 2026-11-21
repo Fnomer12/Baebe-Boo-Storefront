@@ -27,6 +27,7 @@ import {
   fromPrice,
   likeFilterTerm,
   planProductPatch,
+  repriceEndsOffer,
   skuConflictMessage,
   skuFromUniqueViolation,
   type ProductStatusFilter,
@@ -113,7 +114,21 @@ export class AdminCatalogError extends Error {
   }
 }
 
-function databaseFailure(message: string): never {
+/**
+ * The message is what the seller sees; `cause` is the driver's own error and
+ * goes to the server log only. Without it every failed save reads the same in
+ * the logs ("Could not update the product's versions") and the constraint or
+ * column that actually refused it is thrown away.
+ */
+function databaseFailure(message: string, cause?: PostgrestFailure | null): never {
+  if (cause) {
+    console.error("[admin/catalog] database refused a write", {
+      message,
+      code: cause.code,
+      driverMessage: cause.message,
+      details: cause.details,
+    });
+  }
   throw new AdminCatalogError(409, message);
 }
 
@@ -515,7 +530,7 @@ async function syncProductFromPrice(productId: string, current: number) {
     .from("product_variants")
     .select("price,is_active")
     .eq("product_id", productId);
-  if (error) databaseFailure("Could not update the product's price.");
+  if (error) databaseFailure("Could not update the product's price.", error);
 
   const next = fromPrice(
     ((data || []) as Array<{ price: number | string; is_active: boolean }>).map((row) => ({
@@ -530,7 +545,7 @@ async function syncProductFromPrice(productId: string, current: number) {
     .from("products")
     .update({ price: next })
     .eq("id", productId);
-  if (updateError) databaseFailure("Could not update the product's price.");
+  if (updateError) databaseFailure("Could not update the product's price.", updateError);
   return next;
 }
 
@@ -835,7 +850,7 @@ export async function replaceProductVariants(
       )
       .select("id,sku");
     if (insertError?.code === "23505") skuConflict(insertError, attempted);
-    if (insertError || !inserted) databaseFailure("Could not add the new versions.");
+    if (insertError || !inserted) databaseFailure("Could not add the new versions.", insertError);
 
     const idBySku = new Map(
       (inserted as Array<{ id: string; sku: string }>).map((row) => [row.sku, row.id]),
@@ -864,7 +879,7 @@ export async function replaceProductVariants(
     const { error: inventoryError } = await supabaseAdmin
       .from("inventory_levels")
       .upsert(inventoryRows, { onConflict: "variant_id,shop_id" });
-    if (inventoryError) databaseFailure("Could not update stock for these versions.");
+    if (inventoryError) databaseFailure("Could not update stock for these versions.", inventoryError);
   }
 
   // 3. Existing rows. `isDefault` and `isActive` are held back for the two
@@ -891,7 +906,7 @@ export async function replaceProductVariants(
       .update(changes)
       .eq("id", update.id);
     if (error?.code === "23505") skuConflict(error, [update.changes.sku || update.sku]);
-    if (error) databaseFailure("Could not update the product's versions.");
+    if (error) databaseFailure("Could not update the product's versions.", error);
   }
 
   // 4. Move the default. CLEAR FIRST: `product_variants_one_default` is a
@@ -1005,7 +1020,12 @@ export async function patchProduct(
     for (const variant of previousVariants) {
       await supabaseAdmin
         .from("product_variants")
-        .update({ sku: variant.sku, price: variant.price, is_active: variant.is_active })
+        .update({
+          sku: variant.sku,
+          price: variant.price,
+          compare_at_price: variant.compare_at_price,
+          is_active: variant.is_active,
+        })
         .eq("id", variant.id);
     }
   };
@@ -1050,16 +1070,27 @@ export async function patchProduct(
       .update(productChanges)
       .eq("id", productId);
     if (productError?.code === "23505") skuConflict(productError, [patch.sku || ""]);
-    if (productError) databaseFailure("Could not update product.");
+    if (productError) databaseFailure("Could not update product.", productError);
   }
 
   // On a simple product the parent SKU and its only variant's SKU are the same
   // thing. On a variable one they are not: variant codes are generated per
   // combination and end up on printed shelf labels.
   if (Object.keys(plan.defaultVariant).length > 0) {
+    // `product_variants` requires compare_at_price >= price. The details form
+    // has no was-price box, so a seller raising the price of something that was
+    // on offer cannot see the number that is in the way and the write came back
+    // as "Could not update the default product option". A price above the
+    // old was-price means the offer is over, so the was-price goes with it.
+    const defaultVariant = previousVariants.find((variant) => variant.is_default);
+    const offerEnded = repriceEndsOffer(
+      plan.defaultVariant.price,
+      defaultVariant?.compare_at_price,
+    );
     const changes = {
       ...(plan.defaultVariant.sku !== undefined && { sku: plan.defaultVariant.sku }),
       ...(plan.defaultVariant.price !== undefined && { price: plan.defaultVariant.price }),
+      ...(offerEnded && { compare_at_price: null }),
     };
     const { error } = await supabaseAdmin
       .from("product_variants")
@@ -1069,7 +1100,7 @@ export async function patchProduct(
     if (error) {
       await rollback();
       if (error.code === "23505") skuConflict(error, [plan.defaultVariant.sku || ""]);
-      databaseFailure("Could not update the default product option.");
+      databaseFailure("Could not update the default product option.", error);
     }
   }
 

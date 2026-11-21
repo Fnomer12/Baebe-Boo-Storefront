@@ -10,7 +10,12 @@ import {
 import { fieldErrors } from "@/lib/admin/schema-helpers";
 import { authorizeAdminApi } from "@/lib/auth";
 
-function catalogError(error: unknown) {
+function catalogError(error: unknown, context: string) {
+  console.error(`[admin/products] ${context} failed`, {
+    status: error instanceof AdminCatalogError ? error.status : 500,
+    message: error instanceof Error ? error.message : String(error),
+    errors: error instanceof AdminCatalogError ? error.errors : undefined,
+  });
   if (error instanceof AdminCatalogError) {
     return NextResponse.json(
       { message: error.message, ...(error.errors && { errors: error.errors }) },
@@ -55,10 +60,15 @@ export async function PUT(
   if (!input.success) {
     // Attached to the specific row and field: a twelve-row grid answered with
     // one generic string leaves a shop owner hunting for the bad cell.
+    const errors = fieldErrors(input.error);
+    console.error("[admin/products] PUT variants rejected by validation", {
+      productId: productId.data,
+      errors,
+    });
     return NextResponse.json(
       {
         message: "Check the highlighted versions and try again.",
-        errors: fieldErrors(input.error),
+        errors,
       },
       { status: 400 },
     );
@@ -71,6 +81,6 @@ export async function PUT(
     });
     return NextResponse.json({ product });
   } catch (error) {
-    return catalogError(error);
+    return catalogError(error, `PUT variants ${productId.data}`);
   }
 }

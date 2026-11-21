@@ -17,6 +17,7 @@ import ProductImageUploader, {
   type PhotoDraft,
 } from "./ProductImageUploader";
 import ProductOptionsEditor from "./ProductOptionsEditor";
+import { priceProblems, priceProblemSummary } from "./price-problems";
 import VariantBulkBar from "./VariantBulkBar";
 import VariantMatrixTable from "./VariantMatrixTable";
 import {
@@ -133,12 +134,15 @@ export default function ProductWizardModal({
   product,
   onClose,
   onSaved,
+  onOpenVersions,
 }: {
   mode: WizardMode;
   /** The product being edited. Null for a create. */
   product: AdminProduct | null;
   onClose: () => void;
   onSaved: () => Promise<void> | void;
+  /** Swap this popup for the versions editor, where a variable product's prices live. */
+  onOpenVersions?: () => void;
 }) {
   const steps = stepsForMode[mode];
   const declaredOptions: ProductOption[] = useMemo(() => product?.options ?? [], [product]);
@@ -381,7 +385,12 @@ export default function ProductWizardModal({
       found.variants = "Switch at least one version on, or nobody can buy this product.";
     }
     if (priceErrorKeys.size > 0) {
+      const issues = priceProblems(rows);
+      // The "Was" column is hidden until switched on, so a was-price that is
+      // blocking the save has to be put on screen or the red cell is a mystery.
+      if (issues.some((issue) => issue.involvesWasPrice)) setShowComparePrices(true);
       found.variants =
+        priceProblemSummary(issues) ||
         "Check the prices in red: every version needs a price, and a was-price has to be higher than the price you charge.";
     }
     return found;
@@ -678,6 +687,7 @@ export default function ProductWizardModal({
             form={form}
             errors={errors}
             priceLocked={mode === "details" && productIsVariable}
+            onOpenVersions={onOpenVersions}
             onChange={(patch) => setForm((current) => ({ ...current, ...patch }))}
             onSkuChange={changeProductSku}
           />
@@ -757,6 +767,7 @@ function BasicsStep({
   form,
   errors,
   priceLocked,
+  onOpenVersions,
   onChange,
   onSkuChange,
 }: {
@@ -764,6 +775,7 @@ function BasicsStep({
   errors: Record<string, string>;
   /** A variable product's price is the cheapest live version, not a field. */
   priceLocked: boolean;
+  onOpenVersions?: () => void;
   onChange: (patch: Partial<BasicsForm>) => void;
   onSkuChange: (sku: string) => void;
 }) {
@@ -905,6 +917,15 @@ function BasicsStep({
             className={`admin-input !pl-14 ${priceLocked ? "bg-[var(--color-cream)] text-[var(--color-ink-soft)]" : ""}`}
           />
         </div>
+        {priceLocked && onOpenVersions && (
+          <button
+            type="button"
+            onClick={onOpenVersions}
+            className="mt-2 inline-flex min-h-11 items-center rounded-2xl border border-black/10 bg-white px-4 text-sm font-semibold"
+          >
+            Change prices in Edit versions &amp; stock
+          </button>
+        )}
       </HintedField>
 
       <div className="sm:col-span-2">

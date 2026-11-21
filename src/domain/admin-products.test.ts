@@ -8,6 +8,7 @@ import {
   likeFilterTerm,
   parseProductStatusFilter,
   planProductPatch,
+  repriceEndsOffer,
   skuConflictMessage,
   skuFromUniqueViolation,
   type AdminProduct,
@@ -469,5 +470,23 @@ describe("skuFromUniqueViolation", () => {
       }),
     ).toBeNull();
     expect(skuFromUniqueViolation({})).toBeNull();
+  });
+});
+
+describe("repriceEndsOffer", () => {
+  it("ends the offer when the new price passes the was-price", () => {
+    expect(repriceEndsOffer(45, 40)).toBe(true);
+    expect(repriceEndsOffer(45, "40.00")).toBe(true);
+  });
+
+  it("keeps the offer when the price stays at or under the was-price", () => {
+    expect(repriceEndsOffer(40, 40)).toBe(false);
+    expect(repriceEndsOffer(30, 40)).toBe(false);
+  });
+
+  it("does nothing without a was-price or a new price", () => {
+    expect(repriceEndsOffer(45, null)).toBe(false);
+    expect(repriceEndsOffer(45, undefined)).toBe(false);
+    expect(repriceEndsOffer(undefined, 40)).toBe(false);
   });
 });
