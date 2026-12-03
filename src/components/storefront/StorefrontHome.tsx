@@ -6,8 +6,9 @@ import ProductCard from "./ProductCard";
 import AgeCarousel from "./AgeCarousel";
 import InstantSearch from "./InstantSearch";
 import { StorefrontPage, whatsappUrl } from "./StorefrontChrome";
-import { catalogProductFromRow, categories, demoCatalogEnabled, fallbackShops, parentingArticles, type PublicCatalogRow, type StorefrontProduct, type StorefrontShop } from "./catalog-data";
+import { catalogProductFromRow, demoCatalogEnabled, storefrontCategories, fallbackShops, parentingArticles, type PublicCatalogRow, type StorefrontProduct, type StorefrontShop } from "./catalog-data";
 import { loadStorefrontHomeData } from "@/lib/storefront-home";
+import { loadCatalogCategories } from "@/lib/catalog-categories";
 
 type ShopRow = { id: string; name: string | null; location: string | null; whatsapp_number: string | null };
 
@@ -36,11 +37,14 @@ const categoryFallbackImages: Record<string, string> = {
 const HERO_VARIANT: 1 | 2 = 1;
 
 export default async function StorefrontHome() {
-  const result = (await loadStorefrontHomeData()) as {
-    products: PublicCatalogRow[];
-    shops: ShopRow[];
-    bestSellerIds: string[];
-  };
+  const [result, managedCategories] = await Promise.all([
+    loadStorefrontHomeData() as Promise<{
+      products: PublicCatalogRow[];
+      shops: ShopRow[];
+      bestSellerIds: string[];
+    }>,
+    loadCatalogCategories(),
+  ]);
   const mapped = result.products
     .map(catalogProductFromRow)
     .filter((product): product is StorefrontProduct => Boolean(product));
@@ -80,7 +84,7 @@ export default async function StorefrontHome() {
       ? fallbackShops
       : [];
 
-  const categoryShowcase = categories.map((category) => {
+  const categoryShowcase = storefrontCategories(managedCategories).map((category) => {
     const product = displayProducts.find((item) => item.categorySlug === category.slug);
     return { ...category, image: product?.imageUrl || categoryFallbackImages[category.slug] || "" };
   });

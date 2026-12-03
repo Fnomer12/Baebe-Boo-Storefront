@@ -10,6 +10,7 @@ describe("admin workspace routes", () => {
     expect(adminWorkspaceRoutes.map((route) => route.label)).toEqual([
       "Dashboard",
       "Products",
+      "Categories",
       "Procurement",
       "Finance",
       "Promotions",

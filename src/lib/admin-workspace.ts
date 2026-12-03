@@ -2,6 +2,7 @@ import {
   BookOpen,
   ClipboardList,
   Coins,
+  FolderTree,
   KeyRound,
   LayoutDashboard,
   Package,
@@ -16,6 +17,7 @@ import {
 export const adminWorkspaceTabs = [
   "dashboard",
   "products",
+  "categories",
   "procurement",
   "finance",
   "promotions",
@@ -51,6 +53,13 @@ export const adminWorkspaceRoutes: readonly AdminWorkspaceRoute[] = [
     description: "Catalog and inventory",
     href: "/BaebeAdmin/products",
     icon: Package,
+  },
+  {
+    tab: "categories",
+    label: "Categories",
+    description: "Shop categories and their order",
+    href: "/BaebeAdmin/categories",
+    icon: FolderTree,
   },
   {
     tab: "procurement",

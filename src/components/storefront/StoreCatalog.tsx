@@ -7,8 +7,9 @@ import { deriveVariantOptions } from "@/domain/catalog/variant-options";
 import ProductCard from "./ProductCard";
 import StoreFilters, { emptyStoreFilters, type PriceBucket, type StoreFilterValues } from "./StoreFilters";
 import { PageIntro, StorefrontPage } from "./StorefrontChrome";
-import { ageRanges, catalogProductFromRow, categories, demoCatalogEnabled, fallbackProducts, fallbackShops, type PublicCatalogRow, type StorefrontProduct, type StorefrontShop } from "./catalog-data";
+import { ageRanges, catalogProductFromRow, categories as builtInCategories, demoCatalogEnabled, storefrontCategories, fallbackProducts, fallbackShops, type PublicCatalogRow, type StorefrontProduct, type StorefrontShop } from "./catalog-data";
 import { addProductToCart } from "@/lib/storefront-state";
+import { CATEGORY_COLUMNS, categoriesFromRows, type CategoryRow } from "@/domain/catalog/categories";
 
 type AvailabilityRow = { shop_id: string; is_available: boolean | null; stock_quantity: number | string | null };
 type VariantRow = { id: string; title: string | null; option_values: unknown; price: number | string | null; compare_at_price: number | string | null; is_active: boolean | null };
@@ -81,6 +82,7 @@ export default function StoreCatalog({ initialQuery, initialSort }: { initialQue
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [loading, setLoading] = useState(isSupabaseConfigured);
   const [message, setMessage] = useState("");
+  const [categories, setCategories] = useState(builtInCategories);
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -88,7 +90,7 @@ export default function StoreCatalog({ initialQuery, initialSort }: { initialQue
     }
     let active = true;
     async function load() {
-      const [productResult, shopResult] = await Promise.all([
+      const [productResult, shopResult, categoryResult] = await Promise.all([
         supabase.from("products").select(// `product_variants` is embedded so the listing can price a variable
         // product honestly (see `catalogProductFromRow`) and derive per-product
         // colour/size filter values. `cost_price` and `barcode` stay excluded:
@@ -96,8 +98,11 @@ export default function StoreCatalog({ initialQuery, initialSort }: { initialQue
         // signed-out shopper.
         "id,name,category,age_range,gender,price,image_url,product_shop_availability(shop_id,is_available,stock_quantity),product_variants(id,title,option_values,price,compare_at_price,is_active)").eq("is_active", true).order("created_at", { ascending: false }),
         supabase.from("shops").select("id,name,location").eq("is_active", true).order("created_at", { ascending: true }),
+        supabase.from("taxonomies").select(CATEGORY_COLUMNS).eq("kind", "category").eq("is_active", true),
       ]);
       if (!active) return;
+      const managed = categoryResult.error ? [] : categoriesFromRows(categoryResult.data as CategoryRow[]);
+      if (managed.length) setCategories(storefrontCategories(managed));
       if (!productResult.error && productResult.data?.length) setProducts((productResult.data as unknown as ProductRow[]).map(mapProduct).filter((product): product is CatalogProduct => Boolean(product)));
       if (!shopResult.error && shopResult.data?.length) setShops((shopResult.data as ShopRow[]).map((shop) => ({ id: shop.id, name: shop.name || "Baebe Boo", location: shop.location || "Ghana", hours: "Confirm hours with the store", phone: "" })));
       setLoading(false);

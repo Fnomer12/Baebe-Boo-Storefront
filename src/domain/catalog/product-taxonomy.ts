@@ -12,6 +12,9 @@
  * `products.category` stays free text (changing that is a migration and a data
  * cleanup), so this module cannot enforce the list. What it can do is make
  * every form offer the same one.
+ *
+ * Categories are now managed in the admin (see `categories.ts`); this list is
+ * the seed and the fallback when that table can't be read.
  */
 
 export const productCategories = [
@@ -57,8 +60,8 @@ export const categorySkuPrefixes: Record<string, string> = {
 };
 
 /** `XX` for anything off the list — a legacy category still has to produce a valid SKU. */
-export function skuPrefixForCategory(category: string): string {
-  return categorySkuPrefixes[category] || "XX";
+export function skuPrefixForCategory(category: string, prefixes: Record<string, string> = categorySkuPrefixes): string {
+  return prefixes[category] || categorySkuPrefixes[category] || "XX";
 }
 
 export function isKnownCategory(category: string): category is ProductCategory {
@@ -80,9 +83,13 @@ export function isKnownCategory(category: string): category is ProductCategory {
  */
 export function generateSku(
   category: string,
-  { now = () => new Date(), random = Math.random }: { now?: () => Date; random?: () => number } = {},
+  {
+    now = () => new Date(),
+    random = Math.random,
+    prefixes,
+  }: { now?: () => Date; random?: () => number; prefixes?: Record<string, string> } = {},
 ): string {
-  const prefix = skuPrefixForCategory(category);
+  const prefix = skuPrefixForCategory(category, prefixes);
   const year = now().getFullYear().toString().slice(-2);
   const number = String(Math.floor(random() * 90000) + 10000);
   const suffix = random().toString(36).slice(2, 5).toUpperCase().padEnd(3, "X");
