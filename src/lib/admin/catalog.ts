@@ -19,7 +19,7 @@ import {
   type ExistingVariant,
   type VariantProblem,
 } from "@/domain/catalog/variant-reconcile";
-import { expandStockPlan, rollUpByShop } from "@/domain/catalog/shop-stock";
+import { expandStockPlan, reconcileOnHand, rollUpByShop } from "@/domain/catalog/shop-stock";
 import {
   carryForwardVariantFields,
   declaredSignature,
@@ -350,7 +350,12 @@ async function loadCatalogRows(productIds?: string[]) {
       imageUrl: product.image_url || "",
       // Variant photos are filtered out: the gallery is the product's own strip,
       // and a variant's image belongs to the chip that selects it.
-      gallery: ownMedia.filter((row) => !row.variant_id).map((row) => row.url),
+      gallery: ownMedia
+        .filter((row) => !row.variant_id && row.media_type === "image")
+        .map((row) => row.url),
+      videos: ownMedia
+        .filter((row) => !row.variant_id && row.media_type === "video")
+        .map((row) => row.url),
       active: product.is_active,
       featured: product.is_featured === true,
       createdAt: product.created_at,
@@ -580,9 +585,77 @@ function inventoryRowsFor(
         shop_id: row.shopId,
         on_hand: row.onHand,
         reorder_point: row.reorderPoint,
+        expected_on_hand: row.expectedOnHand,
       };
     })
     .filter((row): row is NonNullable<typeof row> => row !== null);
+}
+
+/**
+ * Turn the counts the editor sent into the counts to store. Where the editor
+ * said what it saw when it opened, only the seller's change is applied on top
+ * of today's shelf, so sales made in the meantime are not undone.
+ */
+async function reconcileInventoryRows(rows: ReturnType<typeof inventoryRowsFor>) {
+  const checked = rows.filter((row) => row.expected_on_hand !== undefined);
+  const current = new Map<string, number>();
+  if (checked.length > 0) {
+    const { data, error } = await supabaseAdmin
+      .from("inventory_levels")
+      .select("variant_id,shop_id,on_hand")
+      .in("variant_id", [...new Set(checked.map((row) => row.variant_id))]);
+    if (error) databaseFailure("Could not read the current stock.", error);
+    for (const level of (data || []) as Array<{ variant_id: string; shop_id: string; on_hand: number }>) {
+      current.set(`${level.variant_id}:${level.shop_id}`, Number(level.on_hand));
+    }
+  }
+  return rows.map(({ expected_on_hand: expected, ...row }) => ({
+    ...row,
+    on_hand: reconcileOnHand(row.on_hand, expected, current.get(`${row.variant_id}:${row.shop_id}`)),
+  }));
+}
+
+/**
+ * Set or clear the photo of individual versions. Each entry replaces whatever
+ * photo that version had; a blank url just removes it. Sorted between the
+ * product's own photos and its videos.
+ */
+async function writeVariantPhotos(
+  productId: string,
+  entries: ReadonlyArray<{ variantId: string; url: string }>,
+) {
+  if (entries.length === 0) return;
+  const { error: deleteError } = await supabaseAdmin
+    .from("product_media")
+    .delete()
+    .eq("product_id", productId)
+    .eq("media_type", "image")
+    .in("variant_id", entries.map((entry) => entry.variantId));
+  if (deleteError) databaseFailure("Could not update the version photos.", deleteError);
+  const rows = entries
+    .filter((entry) => entry.url)
+    .map((entry, index) => ({
+      product_id: productId,
+      variant_id: entry.variantId,
+      media_type: "image",
+      url: entry.url,
+      sort_order: firstVariantPhotoSortOrder + index,
+    }));
+  if (rows.length === 0) return;
+  const { error: insertError } = await supabaseAdmin.from("product_media").insert(rows);
+  if (insertError) databaseFailure("Could not update the version photos.", insertError);
+}
+
+function variantPhotoEntries(
+  variants: ReadonlyArray<VariantInput>,
+  options: ProductOption[],
+  idBySignature: Map<string, string>,
+) {
+  return variants.flatMap((variant) => {
+    if (variant.imageUrl === undefined) return [];
+    const variantId = idBySignature.get(declaredSignature(variant.optionValues, options));
+    return variantId ? [{ variantId, url: variant.imageUrl }] : [];
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -602,6 +675,7 @@ export async function createProduct(
     options,
     variants: input.variants,
     price: input.price,
+    compareAtPrice: input.compareAtPrice,
     sku,
     isActive: input.isActive,
   });
@@ -643,15 +717,12 @@ export async function createProduct(
 
     if (options.length > 0) await writeProductOptions(createdProductId, options);
 
-    if (input.gallery?.length) {
-      const { error: mediaError } = await supabaseAdmin.from("product_media").insert(
-        input.gallery.map((url, index) => ({
-          product_id: createdProductId,
-          media_type: "image" as const,
-          url,
-          sort_order: index,
-        })),
-      );
+    const mediaRows = [
+      ...ownMediaRows(createdProductId, "image", input.gallery ?? []),
+      ...ownMediaRows(createdProductId, "video", input.videos ?? []),
+    ];
+    if (mediaRows.length > 0) {
+      const { error: mediaError } = await supabaseAdmin.from("product_media").insert(mediaRows);
       if (mediaError) databaseFailure("Could not save product gallery.");
     }
 
@@ -707,9 +778,23 @@ export async function createProduct(
     if (inventoryRows.length > 0) {
       const { error: inventoryError } = await supabaseAdmin
         .from("inventory_levels")
-        .insert(inventoryRows.map((row) => ({ ...row, reserved: 0 })));
+        .insert(
+          // A new product has no shelf to reconcile against.
+          inventoryRows.map((row) => ({
+            variant_id: row.variant_id,
+            shop_id: row.shop_id,
+            on_hand: row.on_hand,
+            reorder_point: row.reorder_point,
+            reserved: 0,
+          })),
+        );
       if (inventoryError) databaseFailure("Could not create product inventory.");
     }
+
+    await writeVariantPhotos(
+      createdProductId,
+      variantPhotoEntries(input.variants, options, variantIdByKey),
+    );
 
     await syncShopAvailability(createdProductId, shopIds);
 
@@ -874,7 +959,9 @@ export async function replaceProductVariants(
         // numbers actually typed against a version are written. Filling in a
         // product-level default here would zero shops the caller never mentioned.
         stockSource.flatMap((variant) => expandStockPlan([variant], variant.stock || []));
-  const inventoryRows = inventoryRowsFor(stock, variantIdBySignature);
+  const inventoryRows = await reconcileInventoryRows(
+    inventoryRowsFor(stock, variantIdBySignature),
+  );
   if (inventoryRows.length > 0) {
     const { error: inventoryError } = await supabaseAdmin
       .from("inventory_levels")
@@ -963,6 +1050,10 @@ export async function replaceProductVariants(
     if (error) databaseFailure("Could not switch the removed versions off.");
   }
 
+  await writeVariantPhotos(
+    productId,
+    variantPhotoEntries(input.variants, options, variantIdBySignature),
+  );
   await writeProductOptions(productId, options);
   await syncProductFromPrice(productId, Number(product.price));
   await syncShopAvailability(productId, shopIds);
@@ -977,6 +1068,47 @@ export async function replaceProductVariants(
     { options, variants: input.variants },
   );
   return updated;
+}
+
+/**
+ * Videos sort after every photo. The photo strip tops out at `maxGalleryImages`,
+ * and variant photos sit in the same range, so 100 keeps videos at the end.
+ */
+const firstVideoSortOrder = 100;
+
+/** Version photos sit after the product's own photos and before its videos. */
+const firstVariantPhotoSortOrder = 50;
+
+function ownMediaRows(productId: string, mediaType: "image" | "video", urls: readonly string[]) {
+  const start = mediaType === "video" ? firstVideoSortOrder : 0;
+  return urls.map((url, index) => ({
+    product_id: productId,
+    media_type: mediaType,
+    url,
+    sort_order: start + index,
+  }));
+}
+
+/**
+ * Swap the product's own photos or its own videos for a new list.
+ *
+ * Scoped to one media type and to rows with no variant: a variant's photo
+ * belongs to the chip that selects it, and saving the photos must not wipe
+ * the videos (or a 3D view) that the photo editor never showed.
+ */
+async function replaceOwnMedia(productId: string, mediaType: "image" | "video", urls: readonly string[]) {
+  const { error: deleteError } = await supabaseAdmin
+    .from("product_media")
+    .delete()
+    .eq("product_id", productId)
+    .eq("media_type", mediaType)
+    .is("variant_id", null);
+  if (deleteError) databaseFailure("Could not update product gallery.");
+  if (urls.length === 0) return;
+  const { error: insertError } = await supabaseAdmin
+    .from("product_media")
+    .insert(ownMediaRows(productId, mediaType, urls));
+  if (insertError) databaseFailure("Could not update product gallery.");
 }
 
 export async function patchProduct(
@@ -1000,6 +1132,21 @@ export async function patchProduct(
     hasLiveVariant: previousVariants.some((variant) => variant.is_active),
   });
   if (plan.rejection) throw new AdminCatalogError(409, plan.rejection);
+
+  // Checked before anything is written. The schema can only compare the two
+  // when both arrive together; here the one not being changed comes from the row.
+  const currentDefault = previousVariants.find((variant) => variant.is_default);
+  const wasPrice = plan.defaultVariant.compareAtPrice;
+  if (wasPrice != null) {
+    const price = plan.defaultVariant.price ?? Number(currentDefault?.price ?? previous.price);
+    if (wasPrice < price) {
+      throw new AdminCatalogError(
+        400,
+        "The was-price has to be higher than the price you are charging.",
+        { compareAtPrice: "The was-price has to be higher than the price you are charging." },
+      );
+    }
+  }
 
   const rollback = async () => {
     await supabaseAdmin
@@ -1030,27 +1177,8 @@ export async function patchProduct(
     }
   };
 
-  if (patch.gallery !== undefined) {
-    // Only the product's own strip: a variant's photo is keyed to the chip that
-    // selects it and is not the gallery editor's to throw away.
-    const { error: deleteMediaError } = await supabaseAdmin
-      .from("product_media")
-      .delete()
-      .eq("product_id", productId)
-      .is("variant_id", null);
-    if (deleteMediaError) databaseFailure("Could not update product gallery.");
-    if (patch.gallery.length > 0) {
-      const { error: insertMediaError } = await supabaseAdmin.from("product_media").insert(
-        patch.gallery.map((url, index) => ({
-          product_id: productId,
-          media_type: "image" as const,
-          url,
-          sort_order: index,
-        })),
-      );
-      if (insertMediaError) databaseFailure("Could not update product gallery.");
-    }
-  }
+  if (patch.gallery !== undefined) await replaceOwnMedia(productId, "image", patch.gallery);
+  if (patch.videos !== undefined) await replaceOwnMedia(productId, "video", patch.videos);
 
   const productChanges = {
     ...(plan.product.name !== undefined && { name: plan.product.name }),
@@ -1082,14 +1210,14 @@ export async function patchProduct(
     // on offer cannot see the number that is in the way and the write came back
     // as "Could not update the default product option". A price above the
     // old was-price means the offer is over, so the was-price goes with it.
-    const defaultVariant = previousVariants.find((variant) => variant.is_default);
-    const offerEnded = repriceEndsOffer(
-      plan.defaultVariant.price,
-      defaultVariant?.compare_at_price,
-    );
+    // When the seller sent a was-price themselves, theirs wins.
+    const offerEnded =
+      wasPrice === undefined &&
+      repriceEndsOffer(plan.defaultVariant.price, currentDefault?.compare_at_price);
     const changes = {
       ...(plan.defaultVariant.sku !== undefined && { sku: plan.defaultVariant.sku }),
       ...(plan.defaultVariant.price !== undefined && { price: plan.defaultVariant.price }),
+      ...(wasPrice !== undefined && { compare_at_price: wasPrice }),
       ...(offerEnded && { compare_at_price: null }),
     };
     const { error } = await supabaseAdmin

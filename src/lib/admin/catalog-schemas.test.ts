@@ -32,6 +32,16 @@ describe("admin catalog request schemas", () => {
     ).toBe(false);
   });
 
+  it("accepts up to three product videos and rejects a fourth", () => {
+    const clip = (index: number) => `https://cdn.example.com/products/videos/clip-${index}.mp4`;
+    const three = Array.from({ length: 3 }, (_, index) => clip(index));
+    expect(productPatchSchema.safeParse({ videos: three }).success).toBe(true);
+    expect(productPatchSchema.safeParse({ videos: [...three, clip(3)] }).success).toBe(false);
+    expect(productPatchSchema.safeParse({ videos: ["not a link"] }).success).toBe(false);
+    // An empty list is a real change: it removes every video.
+    expect(productPatchSchema.safeParse({ videos: [] }).success).toBe(true);
+  });
+
   it("requires product patches to contain a change", () => {
     expect(productPatchSchema.safeParse({}).success).toBe(false);
     expect(productPatchSchema.safeParse({ isActive: false }).success).toBe(true);
@@ -275,5 +285,41 @@ describe("variable product schemas", () => {
     const parsed = variantInputSchema.safeParse({ id: "", sku: "", optionValues: {}, price: 10 });
     expect(parsed.success).toBe(true);
     expect(parsed.data).toMatchObject({ id: undefined, sku: undefined });
+  });
+});
+
+describe("was-price on products without versions", () => {
+  const shopId = "8b9ad8fd-f1e5-4bd4-89ef-a4d702838658";
+  const product = {
+    name: "Teether",
+    description: "",
+    category: "Toys",
+    ageRange: "3-6 months",
+    gender: "Unisex",
+    price: 40,
+    availability: [{ shopId, onHand: 2 }],
+  };
+
+  it("accepts a was-price above the price and refuses one below it", () => {
+    expect(productCreateSchema.safeParse({ ...product, compareAtPrice: 50 }).success).toBe(true);
+    const low = productCreateSchema.safeParse({ ...product, compareAtPrice: 30 });
+    expect(low.success).toBe(false);
+    expect(low.error?.issues[0].path).toEqual(["compareAtPrice"]);
+  });
+
+  it("lets a patch end an offer with null", () => {
+    expect(productPatchSchema.safeParse({ compareAtPrice: null }).success).toBe(true);
+    expect(productPatchSchema.safeParse({ price: 60, compareAtPrice: 50 }).success).toBe(false);
+  });
+
+  it("accepts a version photo and the opening stock count", () => {
+    const parsed = variantInputSchema.safeParse({
+      optionValues: {},
+      price: 40,
+      imageUrl: "https://cdn.example.com/products/variants/a.jpg",
+      stock: [{ shopId, onHand: 8, expectedOnHand: 5 }],
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.stock?.[0].expectedOnHand).toBe(5);
   });
 });

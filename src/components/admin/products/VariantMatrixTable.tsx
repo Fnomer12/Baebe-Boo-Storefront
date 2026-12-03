@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useId, useRef } from "react";
-import { ImageIcon, Undo2 } from "lucide-react";
+import { useEffect, useId, useMemo, useRef } from "react";
+import { ImageIcon, ImagePlus, Undo2, X } from "lucide-react";
 import { optionKey, type ProductOption } from "@/domain/catalog/product-options";
+import { shareColourPhotos } from "@/domain/catalog/variant-images";
+import { percentOffLabel } from "./wizard-state";
 import { AdminHint } from "@/components/admin/AdminHint";
 import type { VariantDraft } from "./wizard-state";
 
@@ -96,6 +98,15 @@ export default function VariantMatrixTable({
 
   const singleShop = shops.length === 1;
 
+  // What the shop will actually show for a version with no photo of its own:
+  // the same colour's photo first, the product's main photo after that.
+  const colourPhotos = useMemo(() => {
+    const shared = shareColourPhotos(
+      rows.map((row) => ({ id: row.key, optionValues: row.optionValues, imageUrl: row.imageUrl })),
+    );
+    return new Map(shared.map((row) => [row.id, row.imageUrl || ""]));
+  }, [rows]);
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3">
@@ -187,7 +198,7 @@ export default function VariantMatrixTable({
                       aria-invalid={skuErrors[row.key] ? true : undefined}
                       disabled={row.removed}
                       onChange={(event) => onChangeRow(row.key, { sku: event.target.value })}
-                      className={`admin-input min-h-11 !px-3 text-sm sm:w-40 ${
+                      className={`admin-input min-h-11 !px-3 text-sm sm:w-40 sm:min-w-[9rem] ${
                         skuErrors[row.key] ? "!border-red-500 bg-red-50" : ""
                       }`}
                     />
@@ -225,31 +236,43 @@ export default function VariantMatrixTable({
 
                 {showComparePrices && (
                   <td data-label="Was" className={cellBase}>
-                    <span className="relative block w-full sm:w-32">
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--color-ink-soft)]"
-                      >
-                        GH₵
+                    <span className="block w-full sm:w-32">
+                      <span className="relative block">
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--color-ink-soft)]"
+                        >
+                          GH₵
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.01}
+                          value={row.compareAtPrice}
+                          aria-label={`Was-price for ${row.title}`}
+                          disabled={row.removed}
+                          onChange={(event) =>
+                            onChangeRow(row.key, { compareAtPrice: event.target.value })
+                          }
+                          className="admin-input min-h-11 !pl-12 !pr-2 text-sm"
+                        />
                       </span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={0.01}
-                        value={row.compareAtPrice}
-                        aria-label={`Was-price for ${row.title}`}
-                        disabled={row.removed}
-                        onChange={(event) =>
-                          onChangeRow(row.key, { compareAtPrice: event.target.value })
-                        }
-                        className="admin-input min-h-11 !pl-12 !pr-2 text-sm"
-                      />
+                      {percentOffLabel(row.price, row.compareAtPrice) && (
+                        <span className="mt-1 block text-left text-xs font-semibold text-[var(--color-brand-deep)]">
+                          {percentOffLabel(row.price, row.compareAtPrice)}
+                        </span>
+                      )}
                     </span>
                   </td>
                 )}
 
                 <td data-label="Photo" className={cellBase}>
-                  <VariantThumb row={row} productImageUrl={productImageUrl} />
+                  <VariantThumb
+                    row={row}
+                    colourPhotoUrl={colourPhotos.get(row.key) || ""}
+                    productImageUrl={productImageUrl}
+                    onChangeRow={onChangeRow}
+                  />
                 </td>
 
                 {shops.map((shop) => (
@@ -302,32 +325,92 @@ export default function VariantMatrixTable({
 }
 
 /**
- * 40px of "which one is this".
+ * The version's photo, and the way to change it.
  *
- * A version with no photo of its own is not missing a photo — it shows the
- * product's. Saying so out loud stops sellers uploading the same picture
- * twelve times to make the empty squares go away.
+ * A version with no photo of its own is not missing one: it shows the same
+ * colour's photo if there is one, then the product's. The faded thumbnail says
+ * so, which stops sellers uploading the same picture twelve times. Picking a
+ * file only previews it; the upload happens on Save with everything else.
  */
-function VariantThumb({ row, productImageUrl }: { row: VariantDraft; productImageUrl: string }) {
-  const source = row.imageUrl || productImageUrl;
+function VariantThumb({
+  row,
+  colourPhotoUrl,
+  productImageUrl,
+  onChangeRow,
+}: {
+  row: VariantDraft;
+  colourPhotoUrl: string;
+  productImageUrl: string;
+  onChangeRow: (key: string, patch: Partial<VariantDraft>) => void;
+}) {
+  const inputId = useId();
+  const own = Boolean(row.imageUrl);
+  const source = row.imageUrl || colourPhotoUrl || productImageUrl;
+  const borrowed = !own && Boolean(colourPhotoUrl);
+
+  function pick(file: File | undefined) {
+    if (!file) return;
+    onChangeRow(row.key, {
+      imageFile: file,
+      imageUrl: URL.createObjectURL(file),
+      imageDirty: true,
+    });
+  }
+
   return (
     <span className="flex items-center gap-1.5">
-      <span className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-lg bg-[var(--color-cream)]">
+      <label
+        htmlFor={inputId}
+        title={own ? "Change this photo" : "Add a photo for this version"}
+        className={`relative grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-[var(--color-cream)] ${
+          row.removed ? "" : "cursor-pointer ring-[var(--color-brand)] hover:ring-2"
+        }`}
+      >
         {source ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={source}
             alt=""
-            className={`h-full w-full object-cover ${row.imageUrl ? "" : "opacity-55"}`}
+            className={`h-full w-full object-cover ${own ? "" : borrowed ? "opacity-75" : "opacity-45"}`}
           />
         ) : (
           <ImageIcon size={15} aria-hidden="true" style={{ color: "var(--color-ink-soft)" }} />
         )}
-      </span>
-      {!row.imageUrl && (
+        {!own && !row.removed && (
+          <span className="absolute bottom-0.5 right-0.5 grid h-5 w-5 place-items-center rounded-full bg-[var(--color-surface)] shadow">
+            <ImagePlus size={12} aria-hidden="true" />
+          </span>
+        )}
+        <input
+          id={inputId}
+          type="file"
+          accept="image/*"
+          aria-label={`Choose a photo for ${row.title}`}
+          disabled={row.removed}
+          onChange={(event) => {
+            pick(event.target.files?.[0]);
+            event.target.value = "";
+          }}
+          className="sr-only"
+        />
+      </label>
+      {own ? (
+        <button
+          type="button"
+          aria-label={`Remove the photo for ${row.title}`}
+          disabled={row.removed}
+          onClick={() =>
+            onChangeRow(row.key, { imageFile: undefined, imageUrl: "", imageDirty: true })
+          }
+          className="grid h-8 w-8 place-items-center rounded-full text-[var(--color-ink-soft)] hover:bg-[var(--color-cream)]"
+        >
+          <X size={14} />
+        </button>
+      ) : (
         <AdminHint label={`Photo for ${row.title}`}>
-          This version has no photo of its own, so shoppers see the main product photo. That is
-          usually right — add one only when this version looks different.
+          {borrowed
+            ? "No photo of its own yet, so shoppers see this colour's photo. Tap the square to give it one."
+            : "No photo of its own yet, so shoppers see the main product photo. Tap the square to add one when this version looks different."}
         </AdminHint>
       )}
     </span>

@@ -233,6 +233,49 @@ describe("creating a product", () => {
   });
 });
 
+describe("product videos", () => {
+  beforeEach(() => {
+    // jsdom has no object URLs; the uploader only needs a string to preview.
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:clip", revokeObjectURL: () => {} }));
+  });
+
+  async function reachPhotosStep(container: HTMLElement) {
+    await userEvent.type(screen.getByRole("textbox", { name: /Product name/ }), "Sleepsuit");
+    await userEvent.type(screen.getByRole("spinbutton", { name: /^Price/ }), "40");
+    await userEvent.click(screen.getByRole("button", { name: /^Next/ }));
+    const photo = container.querySelector('input[type="file"]:not([accept^="video"])') as HTMLInputElement;
+    await userEvent.upload(photo, new File(["x"], "front.jpg", { type: "image/jpeg" }));
+    await screen.findByRole("button", { name: "Choose a different photo" });
+    return container.querySelector('input[accept^="video"]') as HTMLInputElement;
+  }
+
+  it("uploads a video picked on the photos step and sends it with the new product", async () => {
+    const { container } = await openCreateWizard();
+    const videoInput = await reachPhotosStep(container);
+    await userEvent.upload(videoInput, new File(["clip"], "unboxing.mp4", { type: "video/mp4" }));
+    expect(screen.getByRole("button", { name: "Remove this video" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /^Next/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Next/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Save/ }));
+
+    await waitFor(() => expect(postBody().videos).toEqual(["https://example.test/photo.jpg"]));
+    const paths = mocks.upload.mock.calls.map((call) => String((call as unknown[])[0]));
+    expect(paths.some((path) => /^products\/videos\/.+\.mp4$/.test(path))).toBe(true);
+  });
+
+  it("turns away a clip over 50 MB and says why", async () => {
+    const { container } = await openCreateWizard();
+    const videoInput = await reachPhotosStep(container);
+    const huge = new File(["x"], "long.mp4", { type: "video/mp4" });
+    Object.defineProperty(huge, "size", { value: 51 * 1024 * 1024 });
+    await userEvent.upload(videoInput, huge);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("long.mp4 is over 50 MB");
+    expect(screen.queryByRole("button", { name: "Remove this video" })).not.toBeInTheDocument();
+  });
+});
+
 describe("the options step", () => {
   it("tells the seller how many versions their choices come to", async () => {
     await openVersionsEditor();
@@ -367,7 +410,8 @@ describe("saving the versions", () => {
     const body = JSON.parse((call?.[1] as { body: string }).body);
     expect(body.variants).toHaveLength(6);
     expect(body.variants.filter((variant: { isDefault: boolean }) => variant.isDefault)).toHaveLength(1);
-    expect(body.variants[0].stock).toEqual([{ shopId: osu, onHand: 5, reorderPoint: 2 }]);
+    // The count the editor opened with goes along, so the server applies only the change.
+    expect(body.variants[0].stock).toEqual([{ shopId: osu, onHand: 5, reorderPoint: 2, expectedOnHand: 5 }]);
     expect(body.options).toEqual([
       { name: "Colour", values: colours },
       { name: "Size", values: sizes },

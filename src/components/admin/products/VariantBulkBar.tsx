@@ -1,16 +1,19 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Power, PowerOff, Tag, Trash2, Wand2, Warehouse } from "lucide-react";
+import { BadgePercent, Power, PowerOff, Tag, Trash2, Undo2, Wand2, Warehouse } from "lucide-react";
 import type { BulkAction, VariantDraft } from "./wizard-state";
-import { bulkScopeLabel, bulkTargets } from "./wizard-state";
+import { bulkScopeLabel, bulkTargets, salePrice } from "./wizard-state";
+import { formatCedis } from "@/domain/money";
 
-type ToolKind = "price" | "stock" | "sku" | "activate" | "deactivate" | "remove";
+type ToolKind = "price" | "sale" | "endSale" | "stock" | "sku" | "activate" | "deactivate" | "remove";
 
 type Shop = { id: string; name: string };
 
 const tools: Array<{ kind: ToolKind; label: string; icon: typeof Tag }> = [
   { kind: "price", label: "Set price", icon: Tag },
+  { kind: "sale", label: "Put on sale", icon: BadgePercent },
+  { kind: "endSale", label: "End sale", icon: Undo2 },
   { kind: "stock", label: "Set stock", icon: Warehouse },
   { kind: "sku", label: "Generate SKUs", icon: Wand2 },
   { kind: "activate", label: "Turn on", icon: Power },
@@ -45,7 +48,9 @@ export default function VariantBulkBar({
   const barRef = useRef<HTMLDivElement | null>(null);
 
   const scope = bulkScopeLabel(rows, selected);
-  const affected = bulkTargets(rows, selected).length;
+  const targets = bulkTargets(rows, selected);
+  const affected = targets.length;
+  const onSale = targets.filter((row) => row.compareAtPrice.trim()).length;
 
   useEffect(() => {
     if (!open) return;
@@ -82,7 +87,9 @@ export default function VariantBulkBar({
         Change {scope}
       </p>
       <div className="flex flex-wrap gap-2">
-        {tools.map((tool) => (
+        {tools
+          .filter((tool) => tool.kind !== "endSale" || onSale > 0)
+          .map((tool) => (
           <div key={tool.kind} className="relative">
             <button
               type="button"
@@ -104,6 +111,8 @@ export default function VariantBulkBar({
                 label={tool.label}
                 scope={scope}
                 affected={affected}
+                sample={targets[0]}
+                onSale={onSale}
                 shops={shops}
                 onApply={apply}
                 onCancel={() => setOpen(null)}
@@ -121,6 +130,8 @@ function Popover({
   label,
   scope,
   affected,
+  sample,
+  onSale,
   shops,
   onApply,
   onCancel,
@@ -129,6 +140,8 @@ function Popover({
   label: string;
   scope: string;
   affected: number;
+  sample?: VariantDraft;
+  onSale: number;
   shops: readonly Shop[];
   onApply: (action: BulkAction) => void;
   onCancel: () => void;
@@ -144,10 +157,14 @@ function Popover({
     firstFieldRef.current?.focus();
   }, []);
 
-  const needsValue = kind === "price" || kind === "stock";
+  const needsValue = kind === "price" || kind === "stock" || kind === "sale";
+  const percent = Number(value);
+  const validPercent = Number.isFinite(percent) && percent > 0 && percent < 100;
 
   function confirm() {
     if (kind === "price") onApply({ kind: "price", value: value.trim() });
+    else if (kind === "sale") onApply({ kind: "sale", percent: value.trim() });
+    else if (kind === "endSale") onApply({ kind: "endSale" });
     else if (kind === "stock")
       onApply({ kind: "stock", value: value.trim(), ...(shopId && { shopId }) });
     else if (kind === "sku") onApply({ kind: "sku" });
@@ -168,16 +185,41 @@ function Popover({
         {label}
       </h4>
       <p className="mt-1 text-xs leading-5 text-[var(--color-ink-soft)]">
-        {popoverExplanation(kind, scope, affected)}
+        {popoverExplanation(kind, scope, affected, onSale)}
       </p>
 
       {needsValue && (
         <div className="mt-3 space-y-3">
           <div>
             <label htmlFor={valueId} className="admin-label">
-              {kind === "price" ? "New price" : "New stock count"}
+              {kind === "price" ? "New price" : kind === "sale" ? "Percent off" : "New stock count"}
             </label>
-            {kind === "price" ? (
+            {kind === "sale" ? (
+              <>
+                <div className="relative">
+                  <input
+                    ref={firstFieldRef}
+                    id={valueId}
+                    type="number"
+                    min={1}
+                    max={99}
+                    step={1}
+                    value={value}
+                    onChange={(event) => setValue(event.target.value)}
+                    className="admin-input pr-10"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-[var(--color-ink-soft)]"
+                  >
+                    %
+                  </span>
+                </div>
+                {sample && validPercent && (
+                  <SalePreview row={sample} percent={percent} />
+                )}
+              </>
+            ) : kind === "price" ? (
               <div className="relative">
                 <span
                   aria-hidden="true"
@@ -243,7 +285,7 @@ function Popover({
         <button
           type="button"
           onClick={confirm}
-          disabled={needsValue && value.trim() === ""}
+          disabled={(needsValue && value.trim() === "") || (kind === "sale" && !validPercent)}
           className="admin-button min-h-11 px-4 text-sm disabled:opacity-45"
         >
           Apply
@@ -253,11 +295,32 @@ function Popover({
   );
 }
 
-function popoverExplanation(kind: ToolKind, scope: string, affected: number): string {
+function SalePreview({ row, percent }: { row: VariantDraft; percent: number }) {
+  const was = Number(row.compareAtPrice.trim() || row.price);
+  if (!Number.isFinite(was)) return null;
+  return (
+    <p className="mt-2 rounded-xl bg-[var(--color-brand-tint)] px-3 py-2 text-xs leading-5">
+      {row.title || "This version"}:{" "}
+      <span className="line-through opacity-70">{formatCedis(was)}</span>{" "}
+      <strong>{formatCedis(salePrice(was, percent))}</strong>
+    </p>
+  );
+}
+
+function popoverExplanation(
+  kind: ToolKind,
+  scope: string,
+  affected: number,
+  onSale: number,
+): string {
   const versions = `${affected} ${affected === 1 ? "version" : "versions"}`;
   switch (kind) {
     case "price":
       return `Charges the same for ${scope}. You can still change any one of them afterwards.`;
+    case "sale":
+      return `Takes a percentage off ${scope}. Today's price shows crossed out as the was-price, so shoppers see the saving.`;
+    case "endSale":
+      return `Puts ${onSale} ${onSale === 1 ? "version" : "versions"} back to the was-price and clears the crossed-out price.`;
     case "stock":
       return `Sets the same count on ${scope}. This replaces whatever is there now.`;
     case "sku":

@@ -2,7 +2,7 @@
 
 import { useId } from "react";
 import Image from "next/image";
-import { ImageIcon, UploadCloud, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ImageIcon, Star, UploadCloud, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { HintedLabel } from "@/components/admin/AdminHint";
 
@@ -42,8 +42,57 @@ export function photoPreview(photo: PhotoDraft): string {
   return photo.kind === "stored" ? photo.url : photo.preview;
 }
 
-/** A data URL for the thumbnail, because the file has no URL until it is uploaded. */
-export function readPhotoFile(file: File): Promise<PhotoDraft> {
+/** Longest side, in pixels, of a photo after shrinking. Sharp on any phone or laptop. */
+const maxPhotoSide = 2000;
+/** Photos under this size and under `maxPhotoSide` go up untouched. */
+const shrinkAboveBytes = 1024 * 1024;
+
+/**
+ * Make a phone photo small enough to upload quickly over mobile data.
+ *
+ * A 12 MP camera photo is 4 to 6 MB and the product page never shows it larger
+ * than about 1200 px. Anything big is redrawn at 2000 px on its longest side as
+ * a JPEG, which usually lands around 300 to 500 KB. If the browser cannot decode
+ * the file (old browsers, HEIC on some desktops) the original goes up instead.
+ */
+export async function shrinkPhoto(file: File): Promise<File> {
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+  if (typeof createImageBitmap !== "function" || typeof document === "undefined") return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const longest = Math.max(bitmap.width, bitmap.height);
+    if (file.size <= shrinkAboveBytes && longest <= maxPhotoSide) {
+      bitmap.close();
+      return file;
+    }
+    const scale = Math.min(1, maxPhotoSide / longest);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const context = canvas.getContext("2d");
+    if (!context) return file;
+    // JPEG has no transparency; white is what a PNG cut-out sits on in the shop.
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.85),
+    );
+    if (!blob || blob.size >= file.size) return file;
+    const name = file.name.replace(/\.[^.]+$/, "") || "photo";
+    return new File([blob], `${name}.jpg`, { type: "image/jpeg" });
+  } catch {
+    return file;
+  }
+}
+
+/**
+ * A data URL for the thumbnail, because the file has no URL until it is uploaded.
+ * Big photos are shrunk here, once, so both the preview and the upload are small.
+ */
+export async function readPhotoFile(original: File): Promise<PhotoDraft> {
+  const file = await shrinkPhoto(original);
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = (event) =>
@@ -62,19 +111,41 @@ export function readPhotoFile(file: File): Promise<PhotoDraft> {
 export async function resolvePhotoUrls(
   photos: readonly PhotoDraft[],
   pathPrefix: string,
+  /** Called once per file that finishes uploading, for a progress count. */
+  onUploaded?: () => void,
 ): Promise<string[]> {
   const uploaded = await Promise.all(
-    photos.map((photo) =>
-      photo.kind === "stored" ? photo.url : uploadProductImage(photo.file, pathPrefix),
-    ),
+    photos.map(async (photo) => {
+      if (photo.kind === "stored") return photo.url;
+      const url = await uploadProductImage(photo.file, pathPrefix);
+      onUploaded?.();
+      return url;
+    }),
   );
   return uploaded;
 }
 
-function Thumb({ photo, onRemove }: { photo: PhotoDraft; onRemove: () => void }) {
+const thumbTool =
+  "grid h-8 w-8 place-items-center rounded-full bg-black/60 text-white disabled:opacity-30";
+
+function Thumb({
+  photo,
+  position,
+  count,
+  onRemove,
+  onMove,
+  onMakeMain,
+}: {
+  photo: PhotoDraft;
+  position: number;
+  count: number;
+  onRemove: () => void;
+  onMove: (step: -1 | 1) => void;
+  onMakeMain: () => void;
+}) {
   const source = photoPreview(photo);
   return (
-    <div className="relative aspect-square overflow-hidden rounded-xl bg-[var(--color-brand-tint)]">
+    <div className="group relative aspect-square overflow-hidden rounded-xl bg-[var(--color-brand-tint)]">
       {photo.kind === "stored" ? (
         <Image src={source} alt="" fill sizes="96px" className="object-cover" />
       ) : (
@@ -84,11 +155,40 @@ function Thumb({ photo, onRemove }: { photo: PhotoDraft; onRemove: () => void })
       <button
         type="button"
         onClick={onRemove}
-        aria-label="Remove this photo"
-        className="absolute right-1 top-1 grid h-7 w-7 place-items-center rounded-full bg-black/60 text-white"
+        aria-label={`Remove photo ${position + 1}`}
+        className={`absolute right-1 top-1 ${thumbTool}`}
       >
         <X size={13} />
       </button>
+      <button
+        type="button"
+        onClick={onMakeMain}
+        aria-label={`Make photo ${position + 1} the main photo`}
+        title="Make this the main photo"
+        className={`absolute left-1 top-1 ${thumbTool}`}
+      >
+        <Star size={13} />
+      </button>
+      <div className="absolute inset-x-1 bottom-1 flex justify-between">
+        <button
+          type="button"
+          onClick={() => onMove(-1)}
+          disabled={position === 0}
+          aria-label={`Move photo ${position + 1} left`}
+          className={thumbTool}
+        >
+          <ChevronLeft size={14} />
+        </button>
+        <button
+          type="button"
+          onClick={() => onMove(1)}
+          disabled={position === count - 1}
+          aria-label={`Move photo ${position + 1} right`}
+          className={thumbTool}
+        >
+          <ChevronRight size={14} />
+        </button>
+      </div>
     </div>
   );
 }
@@ -205,15 +305,37 @@ export default function ProductImageUploader({
           />
         </label>
         {gallery.length > 0 && (
-          <div className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-5">
-            {gallery.map((photo, index) => (
-              <Thumb
-                key={`${photo.kind}-${index}-${photoPreview(photo).slice(-24)}`}
-                photo={photo}
-                onRemove={() => onGalleryChange(gallery.filter((_, position) => position !== index))}
-              />
-            ))}
-          </div>
+          <>
+            <p className="mt-4 text-xs text-[var(--color-ink-soft)]">
+              Shoppers see these in this order. Use the arrows to move one, or the star to make it
+              the main photo.
+            </p>
+            <div className="mt-2 grid grid-cols-3 gap-3 sm:grid-cols-5">
+              {gallery.map((photo, index) => (
+                <Thumb
+                  key={`${photo.kind}-${index}-${photoPreview(photo).slice(-24)}`}
+                  photo={photo}
+                  position={index}
+                  count={gallery.length}
+                  onRemove={() => onGalleryChange(gallery.filter((_, position) => position !== index))}
+                  onMove={(step) => {
+                    const next = [...gallery];
+                    const target = index + step;
+                    [next[index], next[target]] = [next[target], next[index]];
+                    onGalleryChange(next);
+                  }}
+                  onMakeMain={() => {
+                    // The old main photo takes this one's place, so nothing is lost.
+                    const next = [...gallery];
+                    if (main) next[index] = main;
+                    else next.splice(index, 1);
+                    onMainChange(photo);
+                    onGalleryChange(next);
+                  }}
+                />
+              ))}
+            </div>
+          </>
         )}
       </div>
     </div>

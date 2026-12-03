@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expandStockPlan, rollUpByShop } from "./shop-stock";
+import { expandStockPlan, reconcileOnHand, rollUpByShop } from "./shop-stock";
 
 const osu = "shop-osu";
 const spintex = "shop-spintex";
@@ -96,5 +96,39 @@ describe("rollUpByShop", () => {
     expect(
       rollUpByShop([{ shopId: spintex, onHand: 1 }, { shopId: osu, onHand: 1 }]).map((row) => row.shopId),
     ).toEqual([osu, spintex]);
+  });
+});
+
+describe("reconcileOnHand", () => {
+  it("applies only the seller's change when the shelf moved under them", () => {
+    // Saw 5, typed 8, the till sold 2 meanwhile: 3 + (8 - 5) = 6.
+    expect(reconcileOnHand(8, 5, 3)).toBe(6);
+  });
+
+  it("leaves the shelf alone when the box was not touched", () => {
+    expect(reconcileOnHand(5, 5, 3)).toBe(3);
+  });
+
+  it("never goes below zero", () => {
+    expect(reconcileOnHand(0, 5, 2)).toBe(0);
+  });
+
+  it("writes the typed number when there is nothing to compare against", () => {
+    expect(reconcileOnHand(7, undefined, 3)).toBe(7);
+    expect(reconcileOnHand(7, 5, undefined)).toBe(7);
+  });
+});
+
+describe("expandStockPlan expectedOnHand", () => {
+  it("carries the opening count from a per-version entry only", () => {
+    const rows = expandStockPlan(
+      [{ key: "a", stock: [{ shopId: "s1", onHand: 8, expectedOnHand: 5 }] }],
+      [
+        { shopId: "s1", onHand: 0 },
+        { shopId: "s2", onHand: 4 },
+      ],
+    );
+    expect(rows.find((row) => row.shopId === "s1")?.expectedOnHand).toBe(5);
+    expect(rows.find((row) => row.shopId === "s2")?.expectedOnHand).toBeUndefined();
   });
 });

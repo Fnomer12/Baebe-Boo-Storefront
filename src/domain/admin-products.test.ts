@@ -490,3 +490,45 @@ describe("repriceEndsOffer", () => {
     expect(repriceEndsOffer(undefined, 40)).toBe(false);
   });
 });
+
+describe("planProductPatch was-price", () => {
+  it("puts a simple product's was-price on its version, never on the product row", () => {
+    const plan = planProductPatch(
+      { price: 40, compareAtPrice: 50 },
+      { isVariable: false, hasLiveVariant: true },
+    );
+    expect(plan.rejection).toBeNull();
+    expect(plan.defaultVariant).toEqual({ price: 40, compareAtPrice: 50 });
+    expect("compareAtPrice" in plan.product).toBe(false);
+  });
+
+  it("passes null through so the offer can be ended", () => {
+    const plan = planProductPatch(
+      { compareAtPrice: null },
+      { isVariable: false, hasLiveVariant: true },
+    );
+    expect(plan.defaultVariant).toEqual({ compareAtPrice: null });
+  });
+
+  it("refuses a was-price on a variable product, like the price", () => {
+    const plan = planProductPatch(
+      { compareAtPrice: 50 },
+      { isVariable: true, hasLiveVariant: true },
+    );
+    expect(plan.rejection).toMatch(/set per version/i);
+  });
+});
+
+describe("desiredVariantsForCreate was-price", () => {
+  it("starts a simple product on sale when asked", () => {
+    const [only] = desiredVariantsForCreate({
+      options: [],
+      variants: [],
+      price: 40,
+      compareAtPrice: 50,
+      sku: "TO-1",
+      isActive: true,
+    });
+    expect(only.compareAtPrice).toBe(50);
+  });
+});

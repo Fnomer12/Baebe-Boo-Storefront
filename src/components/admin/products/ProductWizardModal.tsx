@@ -14,8 +14,10 @@ import { AdminErrorState, AdminModal, AdminSelect } from "@/components/admin/Adm
 import { HintedField } from "@/components/admin/AdminHint";
 import ProductImageUploader, {
   resolvePhotoUrls,
+  uploadProductImage,
   type PhotoDraft,
 } from "./ProductImageUploader";
+import ProductVideoUploader from "./ProductVideoUploader";
 import ProductOptionsEditor from "./ProductOptionsEditor";
 import { priceProblems, priceProblemSummary } from "./price-problems";
 import VariantBulkBar from "./VariantBulkBar";
@@ -27,6 +29,7 @@ import {
   defaultReorderPoint,
   draftsFromVariants,
   invalidPriceKeys,
+  percentOffLabel,
   removalWarningText,
   removalWarnings,
   resolveDefaultKey,
@@ -51,6 +54,10 @@ type BasicsForm = {
   gender: string;
   sku: string;
   price: string;
+  /** Ticked when a product without versions is on offer. */
+  onSale: boolean;
+  /** The crossed-out "was" price shown next to the price while on sale. */
+  compareAtPrice: string;
   isActive: boolean;
   isFeatured: boolean;
 };
@@ -94,9 +101,18 @@ function blankForm(): BasicsForm {
     gender: "Unisex",
     sku: generateSku(category),
     price: "",
+    onSale: false,
+    compareAtPrice: "",
     isActive: true,
     isFeatured: false,
   };
+}
+
+/** A simple product's was-price lives on its one version. */
+function storedWasPrice(product: AdminProduct): number | null {
+  if ((product.options ?? []).length > 0) return null;
+  const only = product.variants.find((variant) => variant.isDefault) ?? product.variants[0];
+  return only?.compareAtPrice ?? null;
 }
 
 function formFromProduct(product: AdminProduct): BasicsForm {
@@ -108,9 +124,15 @@ function formFromProduct(product: AdminProduct): BasicsForm {
     gender: product.gender || "Unisex",
     sku: product.sku,
     price: String(product.price),
+    onSale: storedWasPrice(product) !== null,
+    compareAtPrice: storedWasPrice(product) === null ? "" : String(storedWasPrice(product)),
     isActive: product.active,
     isFeatured: product.featured,
   };
+}
+
+function isFile(photo: PhotoDraft | null): photo is Extract<PhotoDraft, { kind: "file" }> {
+  return photo?.kind === "file";
 }
 
 function count(text: string): number {
@@ -157,6 +179,9 @@ export default function ProductWizardModal({
   const [gallery, setGallery] = useState<PhotoDraft[]>(() =>
     (product?.gallery ?? []).map((url) => ({ kind: "stored", url }) as PhotoDraft),
   );
+  const [videos, setVideos] = useState<PhotoDraft[]>(() =>
+    (product?.videos ?? []).map((url) => ({ kind: "stored", url }) as PhotoDraft),
+  );
   const [variable, setVariable] = useState(declaredOptions.length > 0);
   const [optionDrafts, setOptionDrafts] = useState<OptionDraft[]>(() =>
     declaredOptions.length > 0
@@ -199,6 +224,8 @@ export default function ProductWizardModal({
   const [skuErrors, setSkuErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
+  /** Files uploaded so far during a save, for "Uploading 3 of 8 photos". */
+  const [uploads, setUploads] = useState<{ done: number; total: number } | null>(null);
 
   const options = useMemo(
     () => cleanOptionDrafts(variable ? optionDrafts : []),
@@ -225,6 +252,7 @@ export default function ProductWizardModal({
     return {
       skuBase: form.sku || form.name,
       price: form.price,
+      compareAtPrice: form.onSale ? form.compareAtPrice : "",
       shopIds: selectedShops,
       stockSeed,
       ...overrides,
@@ -290,16 +318,43 @@ export default function ProductWizardModal({
     resync(options, next);
   }
 
-  function changeStockSeed(value: string) {
-    setStockSeed(value);
-    if (value.trim() === "") return;
-    // "Seeds every cell" literally: this is the number the seller expects to
-    // see in the table underneath, not a default that quietly applies later.
+  function fillStock(value: string) {
     setRows((previous) =>
       applyBulkAction(previous, new Set<string>(), { kind: "stock", value }, {
         skuBase: syncContext().skuBase,
         options,
         shopIds: selectedShops,
+      }),
+    );
+  }
+
+  function changeStockSeed(value: string) {
+    setStockSeed(value);
+    // On a new product "seeds every cell" literally: this is the number the
+    // seller expects to see in the table underneath. On an existing product the
+    // cells hold real shelf counts, so nothing changes until "Fill" is pressed.
+    if (mode !== "create" || value.trim() === "") return;
+    fillStock(value);
+  }
+
+  /**
+   * Basics edits on a new product carry into versions still on the old number.
+   * A seller who types 45, adds sizes, then goes back and makes it 50 means 50
+   * for every size they have not priced by hand.
+   */
+  function changeBasics(patch: Partial<BasicsForm>) {
+    setForm((current) => ({ ...current, ...patch }));
+    if (mode !== "create") return;
+    const oldWas = form.onSale ? form.compareAtPrice : "";
+    const nextForm = { ...form, ...patch };
+    const newWas = nextForm.onSale ? nextForm.compareAtPrice : "";
+    setRows((previous) =>
+      previous.map((row) => {
+        if (row.saved) return row;
+        let next = row;
+        if (patch.price !== undefined && row.price === form.price) next = { ...next, price: patch.price };
+        if (newWas !== oldWas && row.compareAtPrice === oldWas) next = { ...next, compareAtPrice: newWas };
+        return next;
       }),
     );
   }
@@ -339,6 +394,8 @@ export default function ProductWizardModal({
       }),
     );
     if (action.kind === "sku") setSkuErrors({});
+    // The was-price column is where a sale shows up, so it has to be on screen.
+    if (action.kind === "sale") setShowComparePrices(true);
   }
 
   const effectiveDefaultKey = resolveDefaultKey(rows, defaultKey);
@@ -359,6 +416,14 @@ export default function ProductWizardModal({
     const price = Number(form.price);
     if (form.price.trim() === "" || !Number.isFinite(price) || price < 0) {
       found.price = "Enter a price, like 45 or 45.50.";
+    }
+    if (form.onSale && !(mode === "details" && productIsVariable)) {
+      const was = Number(form.compareAtPrice);
+      if (form.compareAtPrice.trim() === "" || !Number.isFinite(was)) {
+        found.compareAtPrice = "Enter what it used to cost, or untick “On sale”.";
+      } else if (Number.isFinite(price) && was <= price) {
+        found.compareAtPrice = "The was-price has to be higher than the price you are charging.";
+      }
     }
     return found;
   }
@@ -399,10 +464,10 @@ export default function ProductWizardModal({
   /** The first screen carrying a problem, so a failure never lands out of sight. */
   function stepForErrors(found: Record<string, string>, skuRowsAffected: boolean): number | null {
     if (skuRowsAffected) return 4;
-    if (found.name || found.category || found.ageRange || found.gender || found.price || found.sku || found.description) {
+    if (found.name || found.category || found.ageRange || found.gender || found.price || found.compareAtPrice || found.sku || found.description) {
       return 1;
     }
-    if (found.imageUrl || found.gallery) return 2;
+    if (found.imageUrl || found.gallery || found.videos) return 2;
     if (found.options) return 3;
     if (found.variants || found.availability) return 4;
     return null;
@@ -422,6 +487,9 @@ export default function ProductWizardModal({
       step === 1 ? validateBasics() : step === 2 ? validatePhotos() : ({} as Record<string, string>);
     setErrors(found);
     if (Object.keys(found).length > 0) return;
+    // Make sure the grid exists before it is shown. A product without versions
+    // still gets its one row, so its price, photo and stock can be set there.
+    if (steps[stepIndex + 1] === 4) resync(options, selectedShops);
     setStepIndex((current) => Math.min(steps.length - 1, current + 1));
   }
 
@@ -483,6 +551,60 @@ export default function ProductWizardModal({
     if (index >= 0) setStepIndex(index);
   }
 
+  /** Close, unless a save is running: closing mid-upload would leave half the photos behind. */
+  function close() {
+    if (!saving) onClose();
+  }
+
+  /**
+   * Upload every photo and video still on this device, counting as they go.
+   *
+   * What comes back is written into state as stored URLs straight away, so if
+   * the save itself then fails, pressing Save again does not upload the same
+   * eight photos a second time.
+   */
+  async function uploadMedia(includeVariants: boolean) {
+    const variantFiles = includeVariants ? rows.filter((row) => row.imageFile && !row.removed) : [];
+    const total =
+      Number(isFile(mainPhoto)) +
+      gallery.filter((photo) => photo.kind === "file").length +
+      videos.filter((video) => video.kind === "file").length +
+      variantFiles.length;
+    if (total === 0) return { imageUrl: mainPhoto?.kind === "stored" ? mainPhoto.url : "", galleryUrls: gallery.map((photo) => (photo as { url: string }).url), videoUrls: videos.map((video) => (video as { url: string }).url), rows };
+
+    let done = 0;
+    setUploads({ done, total });
+    const tick = () => {
+      done += 1;
+      setUploads({ done, total });
+    };
+
+    const [main, galleryUrls, videoUrls, variantUrls] = await Promise.all([
+      mainPhoto ? resolvePhotoUrls([mainPhoto], "products", tick).then((urls) => urls[0]) : Promise.resolve(""),
+      resolvePhotoUrls(gallery, "products/gallery", tick),
+      resolvePhotoUrls(videos, "products/videos", tick),
+      Promise.all(
+        variantFiles.map(async (row) => {
+          const url = await uploadProductImage(row.imageFile as File, "products/variants");
+          tick();
+          return [row.key, url] as const;
+        }),
+      ),
+    ]);
+
+    const uploadedByKey = new Map(variantUrls);
+    const nextRows = rows.map((row) =>
+      uploadedByKey.has(row.key)
+        ? { ...row, imageFile: undefined, imageUrl: uploadedByKey.get(row.key) as string }
+        : row,
+    );
+    if (main) setMainPhoto({ kind: "stored", url: main });
+    setGallery(galleryUrls.map((url) => ({ kind: "stored", url })));
+    setVideos(videoUrls.map((url) => ({ kind: "stored", url })));
+    if (uploadedByKey.size > 0) setRows(nextRows);
+    return { imageUrl: main, galleryUrls, videoUrls, rows: nextRows };
+  }
+
   async function save() {
     setSaving(true);
     setFormError("");
@@ -500,6 +622,7 @@ export default function ProductWizardModal({
       setFormError(error instanceof Error ? error.message : "Could not save this product.");
     } finally {
       setSaving(false);
+      setUploads(null);
     }
   }
 
@@ -528,10 +651,13 @@ export default function ProductWizardModal({
       return;
     }
 
-    const imageUrl = mainPhoto ? (await resolvePhotoUrls([mainPhoto], "products"))[0] : "";
-    const galleryUrls = await resolvePhotoUrls(gallery, "products/gallery");
-    const variants = variantPayload(rows, selectedShops, effectiveDefaultKey);
-    payloadKeys.current = rows.filter((row) => !row.removed).map((row) => row.key);
+    const { imageUrl, galleryUrls, videoUrls, rows: uploadedRows } = await uploadMedia(true);
+    setUploads(null);
+    // Without options the server makes the one version itself, from the price,
+    // was-price and stock boxes, so there is no grid to send.
+    const gridRows = variable ? uploadedRows : [];
+    const variants = variantPayload(gridRows, selectedShops, effectiveDefaultKey);
+    payloadKeys.current = gridRows.filter((row) => !row.removed).map((row) => row.key);
 
     const ok = await send("/api/admin/products", "POST", {
       name: form.name.trim(),
@@ -541,8 +667,10 @@ export default function ProductWizardModal({
       gender: form.gender,
       sku: form.sku.trim() || undefined,
       price: Number(form.price),
+      ...(form.onSale && !variable && { compareAtPrice: Number(form.compareAtPrice) }),
       imageUrl,
       gallery: galleryUrls,
+      videos: videoUrls,
       isActive: form.isActive,
       isFeatured: form.isFeatured,
       availability: selectedShops.map((shopId) => ({
@@ -567,8 +695,9 @@ export default function ProductWizardModal({
       return;
     }
 
-    const imageUrl = mainPhoto ? (await resolvePhotoUrls([mainPhoto], "products"))[0] : "";
-    const galleryUrls = await resolvePhotoUrls(gallery, "products/gallery");
+    const { imageUrl, galleryUrls, videoUrls } = await uploadMedia(false);
+    setUploads(null);
+    const wasPrice = form.onSale ? Number(form.compareAtPrice) : null;
 
     const ok = await send(`/api/admin/products/${product.id}`, "PATCH", {
       name: form.name.trim(),
@@ -580,8 +709,11 @@ export default function ProductWizardModal({
       // A variable product's price is the cheapest live version and is
       // recomputed after every write; sending one is a 409 by design.
       ...(productIsVariable ? {} : { price: Number(form.price) }),
+      // Sent only when it changed, so an untouched form never ends an offer.
+      ...(!productIsVariable && wasPrice !== storedWasPrice(product) && { compareAtPrice: wasPrice }),
       imageUrl,
       gallery: galleryUrls,
+      videos: videoUrls,
       // Only when it actually changed: `isActive` on a patch switches every
       // version on or off with it, which would undo a version the seller
       // deliberately turned off in the other editor.
@@ -602,8 +734,10 @@ export default function ProductWizardModal({
       return;
     }
 
-    const variants = variantPayload(rows, selectedShops, effectiveDefaultKey);
-    payloadKeys.current = rows.filter((row) => !row.removed).map((row) => row.key);
+    const { rows: uploadedRows } = await uploadMedia(true);
+    setUploads(null);
+    const variants = variantPayload(uploadedRows, selectedShops, effectiveDefaultKey);
+    payloadKeys.current = uploadedRows.filter((row) => !row.removed).map((row) => row.key);
 
     const ok = await send(`/api/admin/products/${product.id}/variants`, "PUT", {
       options,
@@ -628,7 +762,7 @@ export default function ProductWizardModal({
   return (
     <AdminModal
       open
-      onClose={onClose}
+      onClose={close}
       size="xl"
       subtitle={`Step ${stepIndex + 1} of ${steps.length} · ${stepNames[step]}`}
       title={modeTitles[mode]}
@@ -640,8 +774,9 @@ export default function ProductWizardModal({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={onClose}
-              className="admin-button-ghost min-h-11 rounded-2xl px-4 text-sm font-semibold"
+              onClick={close}
+              disabled={saving}
+              className="admin-button-ghost min-h-11 rounded-2xl px-4 text-sm font-semibold disabled:opacity-45"
             >
               Cancel
             </button>
@@ -649,7 +784,8 @@ export default function ProductWizardModal({
               <button
                 type="button"
                 onClick={goBack}
-                className="admin-button-secondary min-h-11 rounded-2xl px-4 text-sm font-semibold"
+                disabled={saving}
+                className="admin-button-secondary inline-flex min-h-11 items-center gap-1 rounded-2xl px-4 text-sm font-semibold disabled:opacity-45"
               >
                 <ChevronLeft size={16} /> Back
               </button>
@@ -662,7 +798,11 @@ export default function ProductWizardModal({
                 className="admin-button min-h-11 px-5 disabled:opacity-50"
               >
                 {saving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
-                {saving ? "Saving…" : "Save"}
+                {uploads
+                  ? `Uploading ${uploads.done} of ${uploads.total} ${uploads.total === 1 ? "file" : "photos and videos"}…`
+                  : saving
+                    ? "Saving…"
+                    : "Save"}
               </button>
             ) : (
               <button
@@ -688,19 +828,22 @@ export default function ProductWizardModal({
             errors={errors}
             priceLocked={mode === "details" && productIsVariable}
             onOpenVersions={onOpenVersions}
-            onChange={(patch) => setForm((current) => ({ ...current, ...patch }))}
+            onChange={changeBasics}
             onSkuChange={changeProductSku}
           />
         )}
 
         {step === 2 && (
-          <ProductImageUploader
-            main={mainPhoto}
-            gallery={gallery}
-            error={errors.imageUrl}
-            onMainChange={setMainPhoto}
-            onGalleryChange={setGallery}
-          />
+          <div className="space-y-6">
+            <ProductImageUploader
+              main={mainPhoto}
+              gallery={gallery}
+              error={errors.imageUrl}
+              onMainChange={setMainPhoto}
+              onGalleryChange={setGallery}
+            />
+            <ProductVideoUploader videos={videos} onChange={setVideos} />
+          </div>
         )}
 
         {step === 3 && (
@@ -730,6 +873,8 @@ export default function ProductWizardModal({
             selectedRows={selectedRows}
             defaultKey={effectiveDefaultKey}
             stockSeed={stockSeed}
+            editing={mode !== "create"}
+            onFillStock={fillStock}
             showComparePrices={showComparePrices}
             productImageUrl={
               mainPhoto ? (mainPhoto.kind === "stored" ? mainPhoto.url : mainPhoto.preview) : ""
@@ -785,6 +930,8 @@ function BasicsStep({
   const genderId = useId();
   const skuId = useId();
   const priceId = useId();
+  const saleId = useId();
+  const wasId = useId();
   const descriptionId = useId();
   const activeId = useId();
   const featuredId = useId();
@@ -928,6 +1075,72 @@ function BasicsStep({
         )}
       </HintedField>
 
+      {!priceLocked && (
+        <div className="sm:col-span-2 rounded-2xl border border-[var(--color-line)] bg-[var(--color-cream)]/60 p-4">
+          <label htmlFor={saleId} className="flex min-h-11 items-center gap-3 text-sm font-semibold">
+            <input
+              id={saleId}
+              type="checkbox"
+              checked={form.onSale}
+              onChange={(event) =>
+                onChange({
+                  onSale: event.target.checked,
+                  // Ticking starts from today's price, which is what it "was".
+                  ...(event.target.checked && !form.compareAtPrice && { compareAtPrice: form.price }),
+                })
+              }
+              className="h-5 w-5 accent-[var(--color-brand)]"
+            />
+            On sale
+          </label>
+          {form.onSale && (
+            <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
+              <HintedField
+                label="Was price"
+                required
+                htmlFor={wasId}
+                error={errors.compareAtPrice}
+                hint="What it cost before the offer. The shop shows it crossed out next to the price above, so shoppers see the saving."
+              >
+                <div className="relative">
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-[var(--color-ink-soft)]"
+                  >
+                    GH₵
+                  </span>
+                  <input
+                    id={wasId}
+                    type="number"
+                    min={0}
+                    step={0.01}
+                    value={form.compareAtPrice}
+                    onChange={(event) => onChange({ compareAtPrice: event.target.value })}
+                    className="admin-input !pl-14"
+                  />
+                </div>
+              </HintedField>
+              <p className="pb-3 text-sm" aria-live="polite">
+                {percentOffLabel(form.price, form.compareAtPrice) ? (
+                  <>
+                    Shoppers see{" "}
+                    <span className="text-[var(--color-ink-soft)] line-through">GH₵{form.compareAtPrice}</span>{" "}
+                    <strong>GH₵{form.price}</strong>{" "}
+                    <span className="rounded-full bg-[var(--color-brand-tint)] px-2 py-0.5 text-xs font-bold">
+                      {percentOffLabel(form.price, form.compareAtPrice)}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-[var(--color-ink-soft)]">
+                    Lower the price above, or raise the was price, to show a saving.
+                  </span>
+                )}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="sm:col-span-2">
         <HintedField
           label="Description"
@@ -984,6 +1197,8 @@ function VersionsStep({
   selectedRows,
   defaultKey,
   stockSeed,
+  editing,
+  onFillStock,
   showComparePrices,
   productImageUrl,
   skuErrors,
@@ -1006,6 +1221,9 @@ function VersionsStep({
   selectedRows: ReadonlySet<string>;
   defaultKey: string;
   stockSeed: string;
+  /** Editing a saved product: the stock box fills on request instead of as you type. */
+  editing: boolean;
+  onFillStock: (value: string) => void;
   showComparePrices: boolean;
   productImageUrl: string;
   skuErrors: Record<string, string>;
@@ -1023,6 +1241,7 @@ function VersionsStep({
   const stockId = useId();
   const chosenShops = shops.filter((shop) => selectedShops.includes(shop.id));
   const simple = options.length === 0;
+  const liveCount = rows.filter((row) => !row.removed).length;
 
   return (
     <div className="space-y-5">
@@ -1063,26 +1282,60 @@ function VersionsStep({
         )}
       </div>
 
-      <HintedField
-        label={simple ? "Stock per shop" : "Stock per shop to start with"}
-        htmlFor={stockId}
-        hint={
-          simple
-            ? "How many you have on the shelf in each of the shops ticked above."
-            : "Fills in this count for every version and every shop in the table below. Change any single box afterwards to correct just that one."
-        }
-      >
-        <input
-          id={stockId}
-          type="number"
-          min={0}
-          step={1}
-          value={stockSeed}
-          onChange={(event) => onStockSeedChange(event.target.value)}
-          placeholder="0"
-          className="admin-input sm:max-w-48"
-        />
-      </HintedField>
+      {editing ? (
+        rows.length > 1 && (
+          <div>
+            <label htmlFor={stockId} className="admin-label">
+              Set the same stock everywhere
+            </label>
+            <p className="mt-1 text-sm leading-6 text-[var(--color-ink-soft)]">
+              The table below shows what each shop has now. Change single boxes there, or fill
+              every box at once with one number.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <input
+                id={stockId}
+                type="number"
+                min={0}
+                step={1}
+                value={stockSeed}
+                onChange={(event) => onStockSeedChange(event.target.value)}
+                placeholder="e.g. 5"
+                className="admin-input sm:max-w-40"
+              />
+              <button
+                type="button"
+                disabled={stockSeed.trim() === ""}
+                onClick={() => onFillStock(stockSeed)}
+                className="admin-button-secondary min-h-11 rounded-2xl px-4 text-sm font-semibold disabled:opacity-45"
+              >
+                Fill {liveCount * chosenShops.length} boxes
+              </button>
+            </div>
+          </div>
+        )
+      ) : (
+        <HintedField
+          label={simple ? "Stock per shop" : "Stock per shop to start with"}
+          htmlFor={stockId}
+          hint={
+            simple
+              ? "How many you have on the shelf in each of the shops ticked above."
+              : "Fills in this count for every version and every shop in the table below. Change any single box afterwards to correct just that one."
+          }
+        >
+          <input
+            id={stockId}
+            type="number"
+            min={0}
+            step={1}
+            value={stockSeed}
+            onChange={(event) => onStockSeedChange(event.target.value)}
+            placeholder="0"
+            className="admin-input sm:max-w-48"
+          />
+        </HintedField>
+      )}
 
       {baselineWarnings.length > 0 && (
         <section
@@ -1104,14 +1357,18 @@ function VersionsStep({
         </p>
       )}
 
-      {!simple && (
+      {/* A new product without versions is fully described by the boxes above;
+          an existing one shows its single row so its real stock is visible. */}
+      {(!simple || editing) && rows.length > 0 && (
         <>
-          <VariantBulkBar
-            rows={rows}
-            selected={selectedRows}
-            shops={chosenShops}
-            onApply={onBulk}
-          />
+          {!simple && (
+            <VariantBulkBar
+              rows={rows}
+              selected={selectedRows}
+              shops={chosenShops}
+              onApply={onBulk}
+            />
+          )}
           <VariantMatrixTable
             rows={rows}
             options={options}

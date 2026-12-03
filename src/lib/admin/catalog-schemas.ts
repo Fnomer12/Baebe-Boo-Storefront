@@ -8,6 +8,7 @@ import {
   selectionSignature,
   selectionTitle,
 } from "@/domain/catalog/product-options";
+import { maxProductVideos } from "@/domain/admin-products";
 import { blankToUndefined } from "./schema-helpers";
 
 const moneySchema = z.number().finite().min(0).max(1_000_000);
@@ -25,6 +26,12 @@ const availabilitySchema = z.object({
   shopId: z.uuid(),
   onHand: stockSchema,
   reorderPoint: stockSchema.default(0),
+  /**
+   * The count the editor showed when it opened. When sent, the save applies the
+   * DIFFERENCE to whatever is on the shelf now, so a till sale made while the
+   * editor was open is not written over.
+   */
+  expectedOnHand: stockSchema.optional(),
 });
 
 const productFieldsSchema = z.object({
@@ -38,8 +45,11 @@ const productFieldsSchema = z.object({
     skuSchema.optional(),
   ),
   price: moneySchema,
+  /** A simple product's was-price. Null ends the offer. */
+  compareAtPrice: moneySchema.nullable().optional(),
   imageUrl: z.union([z.url(), z.literal("")]).optional(),
   gallery: z.array(z.url()).max(50).optional(),
+  videos: z.array(z.url()).max(maxProductVideos).optional(),
   isActive: z.boolean(),
   /** Pins the product into the homepage "Family favourites" slots. */
   isFeatured: z.boolean().optional(),
@@ -119,6 +129,8 @@ export const variantInputSchema = z
     isDefault: z.boolean().default(false),
     isActive: z.boolean().default(true),
     stock: z.array(availabilitySchema).max(100).optional(),
+    /** This version's own photo. Left out means "leave it as it is"; blank removes it. */
+    imageUrl: z.union([z.url(), z.literal("")]).optional(),
     title: z
       .never({ error: "Version names are built from the options — do not send one." })
       .optional(),
@@ -300,6 +312,21 @@ export function refineVariantGraph(graph: VariantGraph, context: z.RefinementCtx
   }
 }
 
+/** Same rule as the `product_variants` check constraint, said in words a seller can act on. */
+function refineWasPrice(
+  product: { price?: number; compareAtPrice?: number | null },
+  context: z.RefinementCtx,
+) {
+  if (product.price === undefined || product.compareAtPrice == null) return;
+  if (product.compareAtPrice < product.price) {
+    context.addIssue({
+      code: "custom",
+      path: ["compareAtPrice"],
+      message: "The was-price has to be higher than the price you are charging.",
+    });
+  }
+}
+
 export const productCreateSchema = productFieldsSchema
   .extend({
     description: productFieldsSchema.shape.description.default(""),
@@ -313,6 +340,7 @@ export const productCreateSchema = productFieldsSchema
   .superRefine((product, context) => {
     refineShopAllocations(product.availability, context, ["availability"]);
     refineVariantGraph(product, context);
+    refineWasPrice(product, context);
   });
 
 /**
@@ -339,7 +367,8 @@ export const productPatchSchema = productFieldsSchema
   .partial()
   .refine((patch) => Object.keys(patch).length > 0, {
     message: "At least one product field is required.",
-  });
+  })
+  .superRefine(refineWasPrice);
 
 export const inventoryAdjustmentSchema = z.object({
   onHand: stockSchema,

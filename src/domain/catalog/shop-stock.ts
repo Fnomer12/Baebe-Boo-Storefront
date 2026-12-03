@@ -15,6 +15,8 @@ export type ShopStockLevel = {
   shopId: string;
   onHand: number;
   reorderPoint?: number;
+  /** What the editor showed when it opened. See `reconcileOnHand`. */
+  expectedOnHand?: number;
 };
 
 export type StockPlanVariant = {
@@ -29,6 +31,8 @@ export type StockPlanRow = {
   shopId: string;
   onHand: number;
   reorderPoint: number;
+  /** Set only when the per-variant entry carried one; the product-level fallback never does. */
+  expectedOnHand?: number;
 };
 
 export type ShopRollUp = {
@@ -75,16 +79,37 @@ export function expandStockPlan(
       overrides.set(level.shopId, level);
     }
     for (const [shopId, fallback] of shops) {
-      const level = overrides.get(shopId) || fallback;
+      const override = overrides.get(shopId);
+      const level = override || fallback;
       rows.push({
         variantKey: variant.key,
         shopId,
         onHand: count(level.onHand),
         reorderPoint: count(level.reorderPoint ?? fallback.reorderPoint ?? 0),
+        ...(override?.expectedOnHand !== undefined && {
+          expectedOnHand: count(override.expectedOnHand),
+        }),
       });
     }
   }
   return rows;
+}
+
+/**
+ * The count to store, given what the seller typed and what the shelf holds now.
+ *
+ * The editor shows a snapshot. If the till sold two while the seller was typing,
+ * writing their number as-is would put those two back on the shelf. So when the
+ * snapshot is known, only the seller's CHANGE is applied: they saw 5 and typed
+ * 8, the shelf is now 3, so it becomes 6. An untouched box leaves the shelf alone.
+ */
+export function reconcileOnHand(
+  typed: number,
+  expected: number | undefined,
+  current: number | undefined,
+): number {
+  if (expected === undefined || current === undefined) return count(typed);
+  return Math.max(0, count(current) + count(typed) - count(expected));
 }
 
 /**

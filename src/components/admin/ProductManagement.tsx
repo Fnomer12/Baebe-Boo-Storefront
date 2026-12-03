@@ -125,6 +125,9 @@ function normalizeProducts(value: unknown): AdminProduct[] {
     const gallery = Array.isArray(row.gallery)
       ? row.gallery.filter((url): url is string => typeof url === "string")
       : [];
+    const videos = Array.isArray(row.videos)
+      ? row.videos.filter((url): url is string => typeof url === "string")
+      : [];
     const id = text(row.id);
     return {
       id,
@@ -137,6 +140,7 @@ function normalizeProducts(value: unknown): AdminProduct[] {
       sku: text(row.sku),
       imageUrl: text(row.imageUrl ?? row.image_url),
       gallery,
+      videos,
       active: boolean(row.active ?? row.isActive ?? row.is_active, true),
       featured: boolean(row.featured ?? row.isFeatured ?? row.is_featured),
       createdAt: text(row.createdAt ?? row.created_at),
@@ -679,16 +683,28 @@ function ProductDetail({
         <button
           type="button"
           onClick={() => onEdit("details")}
-          className="flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-black/10 bg-white px-3 text-sm font-semibold"
+          className="flex min-h-14 items-center gap-3 rounded-2xl border border-black/10 bg-white px-3 py-2 text-left"
         >
-          <Pencil size={15} /> Edit details
+          <Pencil size={16} className="shrink-0" />
+          <span>
+            <span className="block text-sm font-semibold">Edit details</span>
+            <span className="block text-xs text-black/50">
+              Name, photos, description{options.length > 0 ? "" : ", price"}
+            </span>
+          </span>
         </button>
         <button
           type="button"
           onClick={() => onEdit("versions")}
-          className="flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-black/10 bg-white px-3 text-sm font-semibold"
+          className="flex min-h-14 items-center gap-3 rounded-2xl border border-black/10 bg-white px-3 py-2 text-left"
         >
-          <Layers size={15} /> Edit versions &amp; stock
+          <Layers size={16} className="shrink-0" />
+          <span>
+            <span className="block text-sm font-semibold">Edit versions &amp; stock</span>
+            <span className="block text-xs text-black/50">
+              {options.length > 0 ? "Sizes, colours, prices, stock" : "Stock in each shop, sale price"}
+            </span>
+          </span>
         </button>
       </div>
 

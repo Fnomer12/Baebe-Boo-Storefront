@@ -37,6 +37,9 @@ const nextConfig: NextConfig = {
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "img-src 'self' data: blob: https://*.supabase.co",
       "font-src 'self' data: https://fonts.gstatic.com",
+      // Product videos live in Supabase storage; blob: is the admin preview of
+      // a clip before it uploads. Without this, default-src blocks both.
+      "media-src 'self' blob: https://*.supabase.co",
       `connect-src 'self' ${bridgeOrigins} https://*.supabase.co wss://*.supabase.co https://api.paystack.co https://www.google-analytics.com https://analytics.google.com https://www.facebook.com https://analytics.tiktok.com https://www.clarity.ms`,
       "frame-src https://checkout.paystack.com https://www.openstreetmap.org",
       "object-src 'none'",

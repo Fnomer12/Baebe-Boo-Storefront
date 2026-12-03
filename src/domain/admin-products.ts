@@ -18,6 +18,9 @@ import {
 } from "./catalog/product-options";
 import type { DesiredVariant, ExistingVariant } from "./catalog/variant-reconcile";
 
+/** How many videos one product can carry. A product page with more stops being a product page. */
+export const maxProductVideos = 3;
+
 export type AdminInventoryLevel = {
   id: string;
   variantId: string;
@@ -63,6 +66,8 @@ export type AdminProduct = {
   sku: string;
   imageUrl: string;
   gallery: string[];
+  /** The product's own videos, shown after its photos. Optional so older callers still type-check. */
+  videos?: string[];
   active: boolean;
   /** Pinned into the homepage "Family favourites" slots by the admin. */
   featured: boolean;
@@ -181,8 +186,11 @@ export type ProductPatchFields = {
   gender?: string;
   sku?: string;
   price?: number;
+  /** The was-price of a simple product. Null ends the offer. */
+  compareAtPrice?: number | null;
   imageUrl?: string;
   gallery?: string[];
+  videos?: string[];
   isActive?: boolean;
   isFeatured?: boolean;
 };
@@ -191,7 +199,7 @@ export type ProductPatchPlan = {
   /** Fields to write to the `products` row. */
   product: ProductPatchFields;
   /** Fields to mirror onto the single default variant. Empty for a variable product. */
-  defaultVariant: { sku?: string; price?: number };
+  defaultVariant: { sku?: string; price?: number; compareAtPrice?: number | null };
   /**
    * `is_active` to push onto EVERY variant, or null — the usual answer — when
    * the patch must leave the versions exactly as it found them. See the ACTIVE
@@ -257,11 +265,13 @@ export function planProductPatch(
   context: ProductPatchContext,
 ): ProductPatchPlan {
   const product: ProductPatchFields = { ...patch };
-  const defaultVariant: { sku?: string; price?: number } = {};
+  const defaultVariant: ProductPatchPlan["defaultVariant"] = {};
   let rejection: string | null = null;
+  // The was-price lives on the variant row, never on `products`.
+  delete product.compareAtPrice;
 
   if (context.isVariable) {
-    if (patch.price !== undefined) {
+    if (patch.price !== undefined || patch.compareAtPrice !== undefined) {
       rejection =
         "This product's price is set per version. Open the versions editor to change what each one costs.";
     }
@@ -271,6 +281,7 @@ export function planProductPatch(
   } else {
     if (patch.sku !== undefined) defaultVariant.sku = patch.sku;
     if (patch.price !== undefined) defaultVariant.price = patch.price;
+    if (patch.compareAtPrice !== undefined) defaultVariant.compareAtPrice = patch.compareAtPrice;
   }
 
   return {
@@ -315,6 +326,8 @@ export function desiredVariantsForCreate(input: {
   options: readonly ProductOption[];
   variants: readonly DesiredVariant[];
   price: number;
+  /** The was-price for the synthesized version, when the product starts on sale. */
+  compareAtPrice?: number | null;
   sku: string;
   isActive: boolean;
 }): DesiredVariant[] {
@@ -324,6 +337,7 @@ export function desiredVariantsForCreate(input: {
       sku: input.sku,
       optionValues: {},
       price: input.price,
+      ...(input.compareAtPrice != null && { compareAtPrice: input.compareAtPrice }),
       isDefault: true,
       isActive: input.isActive,
     },

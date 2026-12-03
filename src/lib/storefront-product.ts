@@ -3,6 +3,7 @@ import "server-only";
 import { cache } from "react";
 import { priceRange } from "@/domain/catalog/variant-selection";
 import { deriveVariantOptions } from "@/domain/catalog/variant-options";
+import { shareColourPhotos } from "@/domain/catalog/variant-images";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import {
   catalogProductFromRow,
@@ -231,14 +232,14 @@ export const loadStorefrontProduct = cache(async (slug: string) => {
         .filter((item) => item.type === "image" && item.variantId)
         .map((item) => [item.variantId as string, item.url]),
     );
-    const mappedVariants: StorefrontVariant[] = derivedVariants.map((variant) => ({
+    const mappedVariants: StorefrontVariant[] = shareColourPhotos(derivedVariants.map((variant) => ({
       id: variant.id,
       title: variant.title,
       optionValues: variant.optionValues,
       price: variant.price,
       isDefault: isDefaultById.get(variant.id) === true,
       ...(imageByVariantId.has(variant.id) ? { imageUrl: imageByVariantId.get(variant.id) } : {}),
-    }));
+    })));
     const skuByVariantId = new Map(
       variants.filter((variant) => typeof variant.sku === "string").map((variant) => [variant.id, variant.sku.trim()]),
     );

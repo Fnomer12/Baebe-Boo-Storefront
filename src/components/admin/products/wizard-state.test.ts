@@ -8,6 +8,7 @@ import {
   conflictingSkuKeys,
   draftsFromVariants,
   invalidPriceKeys,
+  percentOffLabel,
   removalWarningText,
   removalWarnings,
   resolveDefaultKey,
@@ -434,5 +435,85 @@ describe("a draft's shape", () => {
 
     expect(typeof row.price).toBe("string");
     expect(typeof row.stock[osu]).toBe("string");
+  });
+});
+
+describe("sales in the grid", () => {
+  const ctx = { skuBase: "CL-1", options: colourSize, shopIds: [osu] };
+
+  it("Put on sale moves today's price into the was-price and takes the percentage off", () => {
+    const rows = build();
+    const next = applyBulkAction(rows, new Set(), { kind: "sale", percent: "20" }, ctx);
+    expect(next[0]).toMatchObject({ price: "32", compareAtPrice: "40" });
+  });
+
+  it("a second sale works from the original was-price, not the already reduced one", () => {
+    const rows = build();
+    const once = applyBulkAction(rows, new Set(), { kind: "sale", percent: "20" }, ctx);
+    const twice = applyBulkAction(once, new Set(), { kind: "sale", percent: "50" }, ctx);
+    expect(twice[0]).toMatchObject({ price: "20", compareAtPrice: "40" });
+  });
+
+  it("ignores a percentage that is not a real discount", () => {
+    const rows = build();
+    expect(applyBulkAction(rows, new Set(), { kind: "sale", percent: "100" }, ctx)).toEqual(rows);
+    expect(applyBulkAction(rows, new Set(), { kind: "sale", percent: "abc" }, ctx)).toEqual(rows);
+  });
+
+  it("End sale puts the was-price back as the price", () => {
+    const rows = applyBulkAction(build(), new Set(), { kind: "sale", percent: "25" }, ctx);
+    const ended = applyBulkAction(rows, new Set(), { kind: "endSale" }, ctx);
+    expect(ended[0]).toMatchObject({ price: "40", compareAtPrice: "" });
+  });
+
+  it("names the saving", () => {
+    expect(percentOffLabel("32", "40")).toBe("20% off");
+    expect(percentOffLabel("40", "40")).toBe("");
+    expect(percentOffLabel("40", "")).toBe("");
+  });
+});
+
+describe("payload extras", () => {
+  it("sends the opening stock count and a changed version photo only", () => {
+    const [saved] = draftsFromVariants(
+      [
+        {
+          id: "v1",
+          sku: "A",
+          title: "Pink / 3M",
+          price: 40,
+          compareAtPrice: null,
+          active: true,
+          isDefault: true,
+          optionValues: { colour: "Pink", size: "3M" },
+          imageUrl: "",
+          inventory: [
+            {
+              id: "i1",
+              variantId: "v1",
+              shopId: osu,
+              shopName: "Osu",
+              shopLocation: "",
+              onHand: 5,
+              reserved: 0,
+              available: 5,
+              reorderPoint: 2,
+              updatedAt: "",
+            },
+          ],
+        } as AdminProductVariant,
+      ],
+      colourSize,
+    );
+    const untouched = variantPayload([saved], [osu], saved.key)[0];
+    expect(untouched.stock[0]).toMatchObject({ onHand: 5, expectedOnHand: 5 });
+    expect("imageUrl" in untouched).toBe(false);
+
+    const withPhoto = variantPayload(
+      [{ ...saved, imageUrl: "https://cdn.example.com/a.jpg", imageDirty: true }],
+      [osu],
+      saved.key,
+    )[0];
+    expect(withPhoto.imageUrl).toBe("https://cdn.example.com/a.jpg");
   });
 });

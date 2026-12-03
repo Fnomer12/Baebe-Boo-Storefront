@@ -65,8 +65,9 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
     : null;
   const details = detailRows(product);
 
+  // The page has its own "Ask about this product" WhatsApp link, so the floating chat button is hidden here; it covered the details column.
   return (
-    <StorefrontPage showReadinessBanner>
+    <StorefrontPage showReadinessBanner showChatButton={false}>
       <div className="storefront-shell pb-20 pt-28 sm:pt-32">
         <nav aria-label="Breadcrumb" className="mb-7 flex items-center gap-2 text-xs text-black/45">
           <Link href="/store" className="hover:text-black">Shop</Link>
