@@ -1,3 +1,4 @@
+import { fallbackCategories, type CatalogCategory } from "@/domain/catalog/categories";
 import { formatCedis, formatCedisRange } from "@/domain/money";
 import { priceRange } from "@/domain/catalog/variant-selection";
 import type { OptionSelection, ProductOption } from "@/domain/catalog/product-options";
@@ -84,17 +85,22 @@ export const demoCatalogEnabled =
   process.env.NODE_ENV === "development" ||
   process.env.NEXT_PUBLIC_ENABLE_DEMO_CATALOG === "true";
 
-export const categories = [
-  { name: "Baby Clothing", slug: "baby-clothing", emoji: "🧸", tone: "pink" },
-  { name: "Baby Shoes", slug: "baby-shoes", emoji: "👟", tone: "blue" },
-  { name: "Feeding", slug: "feeding", emoji: "🍼", tone: "mint" },
-  { name: "Toys", slug: "toys", emoji: "🪁", tone: "lilac" },
-  { name: "School Essentials", slug: "school-essentials", emoji: "🎒", tone: "gold" },
-  { name: "Nursery", slug: "nursery", emoji: "🌙", tone: "blue" },
-  { name: "Gift Sets", slug: "gift-sets", emoji: "🎁", tone: "pink" },
-  { name: "Maternity", slug: "maternity", emoji: "🤍", tone: "mint" },
-  { name: "Clearance", slug: "clearance", emoji: "✨", tone: "gold" },
-] as const;
+const categoryTones = ["pink", "blue", "mint", "lilac", "gold"] as const;
+
+export type StorefrontCategory = { name: string; slug: string; emoji: string; tone: (typeof categoryTones)[number] };
+
+/** Adds the tile colour each category card uses, cycling through the palette in menu order. */
+export function storefrontCategories(list: ReadonlyArray<Pick<CatalogCategory, "name" | "slug" | "emoji">>): StorefrontCategory[] {
+  return list.map((category, index) => ({
+    name: category.name,
+    slug: category.slug,
+    emoji: category.emoji,
+    tone: categoryTones[index % categoryTones.length],
+  }));
+}
+
+/** The built-in list, used before the managed categories load or if they can't be read. */
+export const categories = storefrontCategories(fallbackCategories);
 
 export const ageRanges = [
   { name: "Newborn", detail: "0–3 months", slug: "0-3-months" },

@@ -12,6 +12,8 @@ import type { ProductOption } from "@/domain/catalog/product-options";
 import type { AdminProduct } from "@/domain/admin-products";
 import { AdminErrorState, AdminModal, AdminSelect } from "@/components/admin/AdminWorkspacePrimitives";
 import { HintedField } from "@/components/admin/AdminHint";
+import { useAdminCategories } from "@/components/admin/useAdminCategories";
+import { categoryChoices, skuPrefixMap } from "@/domain/catalog/categories";
 import ProductImageUploader, {
   resolvePhotoUrls,
   uploadProductImage,
@@ -926,6 +928,8 @@ function BasicsStep({
 }) {
   const nameId = useId();
   const categoryId = useId();
+  const categories = useAdminCategories();
+  const skuPrefixes = useMemo(() => skuPrefixMap(categories), [categories]);
   const ageId = useId();
   const genderId = useId();
   const skuId = useId();
@@ -969,10 +973,10 @@ function BasicsStep({
           onChange={(event) => {
             const category = event.target.value;
             onChange({ category });
-            onSkuChange(generateSku(category));
+            onSkuChange(generateSku(category, { prefixes: skuPrefixes }));
           }}
         >
-          {productCategories.map((category) => (
+          {categoryChoices(categories, form.category).map((category) => (
             <option key={category} value={category}>
               {category}
             </option>

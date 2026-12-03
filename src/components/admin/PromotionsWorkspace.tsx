@@ -40,7 +40,7 @@ import {
   optionalNumber,
   optionalText,
 } from "@/domain/forms/form-values";
-import { productCategories } from "@/domain/catalog/product-taxonomy";
+import { useAdminCategories } from "@/components/admin/useAdminCategories";
 import { formatCedis } from "@/domain/money";
 
 type Promotion = {
@@ -1155,6 +1155,12 @@ function CategoryTargeting({
   onModeChange: (mode: "all" | "only" | "except") => void;
   onSelectionChange: (values: string[]) => void;
 }) {
+  const categories = useAdminCategories();
+  const choices = [
+    ...categories.filter((category) => category.isActive).map((category) => category.name),
+    ...selected.filter((name) => !categories.some((category) => category.isActive && category.name === name)),
+  ];
+
   function toggle(category: string) {
     onSelectionChange(
       selected.includes(category)
@@ -1190,7 +1196,7 @@ function CategoryTargeting({
         <div className="mt-3 rounded-2xl border border-[var(--color-line)] p-3">
           <p className="text-xs text-[var(--color-ink-soft)]">{selected.length} selected</p>
           <div className="mt-2 grid grid-cols-1 gap-1 sm:grid-cols-2">
-            {productCategories.map((category) => (
+            {choices.map((category) => (
               <label
                 key={category}
                 className="flex min-h-11 items-center gap-3 rounded-xl px-2 text-sm hover:bg-[var(--color-cream)]"
