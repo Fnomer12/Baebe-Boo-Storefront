@@ -5,6 +5,7 @@ import { Maximize2, Play, X } from "lucide-react";
 import { ProductVisual } from "./ProductCard";
 import { variantSelectedEvent } from "./ProductActions";
 import type { StorefrontProduct } from "./catalog-data";
+import { catalogImageSrc } from "./catalog-image";
 
 export default function ProductGallery({ product }: { product: StorefrontProduct }) {
   const media = useMemo(
@@ -71,10 +72,10 @@ export default function ProductGallery({ product }: { product: StorefrontProduct
     ) : (
       // Catalog media is administrator-controlled and constrained by CSP.
       // eslint-disable-next-line @next/next/no-img-element
-      <img src={active.url} alt={active.alt} className="h-full w-full object-contain" />
+      <img src={catalogImageSrc(active.url, 1080)} alt={active.alt} className="h-full w-full object-contain" />
     )
   ) : (
-    <ProductVisual product={product} className="h-full" />
+    <ProductVisual product={product} className="h-full" width={1080} />
   );
 
   return (
@@ -92,7 +93,7 @@ export default function ProductGallery({ product }: { product: StorefrontProduct
             <button key={`${item.url}-${index}`} type="button" onClick={() => setSelected(index)} aria-label={item.alt || `View ${item.type} ${index + 1}`} aria-pressed={selected === index} className="relative aspect-square w-16 shrink-0 overflow-hidden rounded-2xl border bg-[#f0f0f0] p-1 aria-pressed:border-black sm:w-full">
               {item.type === "image" && item.url ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={item.url} alt="" className="h-full w-full rounded-xl object-cover" />
+                <img src={catalogImageSrc(item.url, 256)} alt="" className="h-full w-full rounded-xl object-cover" />
               ) : item.type === "video" ? <Play className="m-auto h-full" size={22} /> : <Maximize2 className="m-auto h-full" size={22} />}
             </button>
           ))}
@@ -104,7 +105,7 @@ export default function ProductGallery({ product }: { product: StorefrontProduct
         <div role="dialog" aria-modal="true" aria-label={`Zoomed view of ${product.name}`} className="fixed inset-0 z-[120] grid place-items-center bg-black/85 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setZoomed(false); }}>
           <button type="button" onClick={() => setZoomed(false)} aria-label="Close zoom" className="absolute right-5 top-5 grid h-12 w-12 place-items-center rounded-full bg-white text-black"><X size={20} /></button>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={active.url} alt={active.alt} className="max-h-[90dvh] max-w-[95vw] object-contain" />
+          <img src={catalogImageSrc(active.url, 1920)} alt={active.alt} className="max-h-[90dvh] max-w-[95vw] object-contain" />
         </div>
       )}
     </>

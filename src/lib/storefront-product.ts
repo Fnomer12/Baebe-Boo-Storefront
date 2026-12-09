@@ -6,6 +6,7 @@ import { deriveVariantOptions } from "@/domain/catalog/variant-options";
 import { shareColourPhotos } from "@/domain/catalog/variant-images";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import {
+  ageSlug,
   catalogProductFromRow,
   fallbackProducts,
   findProduct,
@@ -257,7 +258,7 @@ export const loadStorefrontProduct = cache(async (slug: string) => {
       category,
       categorySlug: slugify(category),
       age,
-      ageSlug: slugify(age.replace("+", "plus")),
+      ageSlug: ageSlug(age),
       gender: row.gender || fallback.gender,
       price: openingPrice,
       priceFrom: range.from > 0 ? range.from : openingPrice,

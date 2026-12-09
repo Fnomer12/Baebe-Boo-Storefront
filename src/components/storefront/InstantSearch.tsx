@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2, Search } from "lucide-react";
 import { formatPrice } from "./catalog-data";
+import { catalogImageSrc } from "./catalog-image";
 
 type Result = { id: string; name: string; slug: string; category: string; price: number; imageUrl: string };
 
@@ -128,7 +129,7 @@ export default function InstantSearch({
                   onClick={() => onNavigate?.()}
                   className={`storefront-search-result${index === active ? " is-active" : ""}`}
                 >
-                  <span className="storefront-search-thumb">{result.imageUrl ? <img src={result.imageUrl} alt="" loading="lazy" /> : null}</span>
+                  <span className="storefront-search-thumb">{result.imageUrl ? <img src={catalogImageSrc(result.imageUrl, 128)} alt="" loading="lazy" /> : null}</span>
                   <span className="storefront-search-meta"><strong>{result.name}</strong><small>{result.category}</small></span>
                   <span className="storefront-search-price">{formatPrice(result.price)}</span>
                 </Link>

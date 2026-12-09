@@ -93,6 +93,7 @@ export const categories = [
   { name: "Nursery", slug: "nursery", emoji: "🌙", tone: "blue" },
   { name: "Gift Sets", slug: "gift-sets", emoji: "🎁", tone: "pink" },
   { name: "Maternity", slug: "maternity", emoji: "🤍", tone: "mint" },
+  { name: "Accessories", slug: "accessories", emoji: "🎀", tone: "lilac" },
   { name: "Clearance", slug: "clearance", emoji: "✨", tone: "gold" },
 ] as const;
 
@@ -491,6 +492,11 @@ export function slugify(value: string): string {
   return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 }
 
+/** "6+ Years" becomes "6-plus-years", matching the age links in `ageRanges`. */
+export function ageSlug(age: string): string {
+  return slugify(age.replace("+", " plus"));
+}
+
 /** Storefront prices go through the one cedi formatter, like everything else. */
 export function formatPrice(price: number): string {
   return formatCedis(price);
@@ -538,7 +544,7 @@ export function catalogProductFromRow(row: PublicCatalogRow): StorefrontProduct 
     category,
     categorySlug: slugify(category),
     age,
-    ageSlug: slugify(age.replace("+", "plus")),
+    ageSlug: ageSlug(age),
     gender: row.gender?.trim() || "Ask our team",
     price: range.from > 0 ? range.from : price,
     priceFrom: range.from > 0 ? range.from : price,

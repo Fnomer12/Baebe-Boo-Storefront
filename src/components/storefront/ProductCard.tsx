@@ -1,15 +1,16 @@
 import Link from "next/link";
 import { ArrowUpRight, Baby } from "lucide-react";
 import { formatPrice, productPriceLabel, productPriceRange, type StorefrontProduct } from "./catalog-data";
+import { catalogImageSrc, type CatalogImageWidth } from "./catalog-image";
 import SaveButton from "./SaveButton";
 
-export function ProductVisual({ product, className = "" }: { product: StorefrontProduct; className?: string }) {
+export function ProductVisual({ product, className = "", width = 640 }: { product: StorefrontProduct; className?: string; width?: CatalogImageWidth }) {
   return (
     <div className={`storefront-product-visual ${className}`}>
       {product.imageUrl ? (
         // Supabase-hosted catalog images are dynamic and constrained by the site's CSP.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" />
+        <img src={catalogImageSrc(product.imageUrl, width)} alt={product.name} loading="lazy" className="h-full w-full object-cover" />
       ) : (
         <>
           <span className="storefront-orb storefront-orb-one" />

@@ -7,6 +7,7 @@ import AgeCarousel from "./AgeCarousel";
 import InstantSearch from "./InstantSearch";
 import { StorefrontPage, whatsappUrl } from "./StorefrontChrome";
 import { catalogProductFromRow, categories, demoCatalogEnabled, fallbackShops, parentingArticles, type PublicCatalogRow, type StorefrontProduct, type StorefrontShop } from "./catalog-data";
+import { catalogImageSrc } from "./catalog-image";
 import { loadStorefrontHomeData } from "@/lib/storefront-home";
 
 type ShopRow = { id: string; name: string | null; location: string | null; whatsapp_number: string | null };
@@ -80,9 +81,13 @@ export default async function StorefrontHome() {
       ? fallbackShops
       : [];
 
-  const categoryShowcase = categories.map((category) => {
+  // A tile for a category with nothing in it leads to an empty page, so only
+  // categories that have products get one. The stock photos stand in only for
+  // the demo catalogue, when there are no real products at all.
+  const categoryShowcase = categories.flatMap((category) => {
     const product = displayProducts.find((item) => item.categorySlug === category.slug);
-    return { ...category, image: product?.imageUrl || categoryFallbackImages[category.slug] || "" };
+    if (mapped.length && !product) return [];
+    return [{ ...category, image: product?.imageUrl || categoryFallbackImages[category.slug] || "" }];
   });
 
   return (
@@ -112,7 +117,7 @@ export default async function StorefrontHome() {
           <div className="storefront-category-showcase">
             {categoryShowcase.map((category) => (
               <Link key={category.slug} href={`/category/${category.slug}`} className="storefront-category-tile" data-tone={category.tone}>
-                {category.image && <img src={category.image} alt={`${category.name} product`} loading="lazy" />}
+                {category.image && <img src={catalogImageSrc(category.image, 640)} alt={`${category.name} product`} loading="lazy" />}
                 <span><strong>{category.name}</strong><small>Shop now</small></span>
                 <ArrowRight size={17} />
               </Link>
@@ -132,7 +137,7 @@ export default async function StorefrontHome() {
 
         <section className="storefront-story-banner storefront-production-banner">
           <div className="storefront-story-photos" aria-hidden="true">
-            {pickProducts(displayProducts, ["Baby Clothing", "Nursery"], 2).slice(0, 2).map((product) => <img key={product.id} src={product.imageUrl} alt="" loading="lazy" />)}
+            {pickProducts(displayProducts, ["Baby Clothing", "Nursery"], 2).slice(0, 2).map((product) => <img key={product.id} src={catalogImageSrc(product.imageUrl, 828)} alt="" loading="lazy" />)}
           </div>
           <div><p className="storefront-eyebrow">Why families choose Baebe Boo</p><h2>Thoughtfully chosen, delivered with care.</h2><p>Every item is an authentic product shown in real photos with honest sizing — backed by friendly WhatsApp guidance and nationwide delivery, so shopping for your little one feels calm and simple.</p><Link href="/trust" className="storefront-secondary-button mt-5">Our promise to you <ArrowRight size={17} /></Link></div>
         </section>
