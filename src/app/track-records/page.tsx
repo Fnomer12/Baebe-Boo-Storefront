@@ -112,7 +112,7 @@ export default function TrackRecordsPage() {
     <main className="min-h-screen bg-[#F8F5F0] text-black">
       <Navbar cartCount={0} />
 
-      <section className="px-3 pb-12 pt-24 sm:px-4 sm:pb-16 sm:pt-28 md:px-6 md:pt-32">
+      <section className="px-4 pb-12 pt-24 sm:px-4 sm:pb-16 sm:pt-28 md:px-6 md:pt-32">
         <div className="mx-auto w-full max-w-7xl">
           <div className="mb-8 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
             <div>

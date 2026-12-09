@@ -37,7 +37,7 @@ export default function StoreReadinessBanner() {
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 top-[5.25rem] z-40 px-3 sm:top-[5.75rem] sm:px-4 md:top-[6.5rem] md:px-6"
+      className="pointer-events-none fixed inset-x-0 top-[5.25rem] z-40 px-4 sm:top-[5.75rem] sm:px-4 md:top-[6.5rem] md:px-6"
     >
       <div className="pointer-events-auto mx-auto flex max-w-3xl items-start gap-3 rounded-2xl border border-amber-200/90 bg-amber-50/95 px-4 py-3 text-left text-sm text-amber-950 shadow-lg shadow-amber-950/10 backdrop-blur-md sm:items-center sm:rounded-full sm:px-5 sm:py-3">
         <span
